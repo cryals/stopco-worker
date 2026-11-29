@@ -325,12 +325,13 @@ impl Coordinator {
                 events
             };
             for event in events {
-                if let Err(error) = self
+                match self
                     .telegram
                     .send_message(self.config.alert_chat_id, &event)
                     .await
                 {
-                    warn!(error = %error, "alert delivery failed");
+                    Ok(()) => info!(alert = %event, "alert delivered"),
+                    Err(error) => warn!(error = %error, "alert delivery failed"),
                 }
             }
         }
@@ -736,7 +737,9 @@ async fn accept_result(
         }
     }
     if let Some(command) = inner.active_commands.remove(&payload.command_id) {
+        let success = payload.result.is_ok();
         let _ = command.waiter.send(payload.result);
+        info!(node = %payload.node, command_id = %payload.command_id, success, "speedtest result accepted");
     }
     StatusCode::OK.into_response()
 }

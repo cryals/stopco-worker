@@ -2,14 +2,14 @@
 Description=Stopco Worker Coordinator
 Wants=network-online.target docker.service
 After=network-online.target docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/stopco-worker /etc/stopco-worker/config.toml
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=60
-StartLimitBurst=5
 Environment=RUST_LOG=info
 LoadCredential=ca.pem:/etc/stopco-worker/credentials/ca.pem
 LoadCredential=client-cert.pem:/etc/stopco-worker/credentials/client-cert.pem
