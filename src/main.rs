@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
             info!(node = %config.node_name, "starting agent");
             agent::Agent::new(config, client).run().await
         }
-        Mode::Coordinator => {
+        Mode::Worker | Mode::Coordinator => {
             let public_client = http_builder().build().context("build public HTTP client")?;
             let internal_identity = tls::load_agent_identity()?;
             let internal_client = tls::build_agent_client(builder, internal_identity)?;

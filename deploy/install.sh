@@ -6,8 +6,8 @@ BINARY="${2:-}"
 CONFIG="${3:-}"
 CREDS="${4:-}"
 
-if [[ "$ROLE" != "agent" && "$ROLE" != "coordinator" ]]; then
-  echo "Usage: $0 <agent|coordinator> <binary> <config.toml> <credentials-dir>" >&2
+if [[ "$ROLE" != "agent" && "$ROLE" != "coordinator" && "$ROLE" != "worker" ]]; then
+  echo "Usage: $0 <agent|coordinator|worker> <binary> <config.toml> <credentials-dir>" >&2
   exit 1
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -25,7 +25,7 @@ install -m 0755 "$BINARY" /usr/local/bin/stopco-worker
 install -m 0600 "$CONFIG" /etc/stopco-worker/config.toml
 
 required=(ca.pem client-cert.pem client-key.pem)
-if [[ "$ROLE" == "coordinator" ]]; then
+if [[ "$ROLE" == "coordinator" || "$ROLE" == "worker" ]]; then
   required+=(server-cert.pem server-key.pem telegram-token)
 fi
 for file in "${required[@]}"; do

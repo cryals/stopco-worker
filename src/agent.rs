@@ -5,8 +5,13 @@ use crate::{
     services, speedtest,
 };
 use anyhow::{Context, Result};
+use futures::future::join_all;
 use reqwest::{Client, StatusCode};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::interval;
 
 #[derive(Clone)]
@@ -14,6 +19,7 @@ pub struct Agent {
     config: Config,
     client: Client,
     last_speedtest_path: PathBuf,
+    last_command_id: Arc<Mutex<Option<String>>>,
 }
 
 impl Agent {
@@ -25,6 +31,7 @@ impl Agent {
             config,
             client,
             last_speedtest_path,
+            last_command_id: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -70,28 +77,39 @@ impl Agent {
                 front_proxy,
                 speedtest: last_speedtest.clone(),
             };
-            if let Err(error) = self.post_heartbeat(&heartbeat).await {
-                tracing::warn!(node = %self.config.node_name, error = %error, "heartbeat post failed");
+            if let Err(error) = self.post_heartbeat_all(&heartbeat).await {
+                tracing::warn!(node = %self.config.node_name, error = %error, "heartbeat replication failed");
             }
             last_speedtest = speedtest::load_last(&self.last_speedtest_path).or(last_speedtest);
         }
     }
 
-    async fn post_heartbeat(&self, heartbeat: &Heartbeat) -> Result<()> {
-        let url = format!(
-            "{}/api/v1/ingest",
-            self.config.coordinator_url.trim_end_matches('/')
-        );
-        let response = self
-            .client
-            .post(url)
-            .json(heartbeat)
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-            .context("send heartbeat")?;
-        if response.status() != StatusCode::OK {
-            anyhow::bail!("heartbeat returned {}", response.status());
+    async fn post_heartbeat_all(&self, heartbeat: &Heartbeat) -> Result<()> {
+        let peers = self.config.peer_urls();
+        if peers.is_empty() {
+            return Ok(());
+        }
+        let futures = peers.into_iter().map(|(node, base)| async move {
+            let result = self
+                .client
+                .post(format!("{base}/api/v1/ingest"))
+                .json(heartbeat)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await;
+            match result {
+                Ok(response) if response.status() == StatusCode::OK => Ok(node),
+                Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
+                Err(error) => Err(format!("{node}: {error}")),
+            }
+        });
+        let results = join_all(futures).await;
+        let failures = results
+            .into_iter()
+            .filter_map(Result::err)
+            .collect::<Vec<_>>();
+        if failures.len() == self.config.nodes.len() - 1 {
+            anyhow::bail!("all peers failed: {}", failures.join("; "));
         }
         Ok(())
     }
@@ -100,40 +118,51 @@ impl Agent {
         let mut ticker = interval(Duration::from_secs(5));
         loop {
             ticker.tick().await;
-            let url = format!(
-                "{}/api/v1/commands/{}",
-                self.config.coordinator_url.trim_end_matches('/'),
-                self.config.node_name
-            );
-            let response = match self
-                .client
-                .get(url)
-                .timeout(Duration::from_secs(8))
-                .send()
-                .await
+            let Some(command) = self.poll_command().await else {
+                continue;
+            };
             {
-                Ok(response) => response,
-                Err(error) => {
-                    tracing::warn!(node = %self.config.node_name, error = %error, "command poll failed");
+                let mut last = self.last_command_id.lock().expect("command mutex");
+                if last.as_deref() == Some(command.id.as_str()) {
                     continue;
                 }
-            };
-            if response.status() == StatusCode::NO_CONTENT {
-                continue;
+                *last = Some(command.id.clone());
             }
-            if !response.status().is_success() {
-                tracing::warn!(node = %self.config.node_name, status = %response.status(), "command poll returned error");
-                continue;
-            }
-            let command: Command = match response.json().await {
-                Ok(command) => command,
-                Err(error) => {
-                    tracing::warn!(node = %self.config.node_name, error = %error, "invalid command payload");
-                    continue;
-                }
-            };
             self.execute(command).await;
         }
+    }
+
+    async fn poll_command(&self) -> Option<Command> {
+        let futures = self
+            .config
+            .peer_urls()
+            .into_iter()
+            .map(|(node, base)| async move {
+                let response = self
+                    .client
+                    .get(format!("{base}/api/v1/commands/{}", self.config.node_name))
+                    .timeout(Duration::from_secs(6))
+                    .send()
+                    .await;
+                match response {
+                    Ok(response) if response.status() == StatusCode::NO_CONTENT => Ok(None),
+                    Ok(response) if response.status().is_success() => response
+                        .json::<Command>()
+                        .await
+                        .map(Some)
+                        .map_err(|error| format!("{node}: {error}")),
+                    Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
+                    Err(error) => Err(format!("{node}: {error}")),
+                }
+            });
+        for result in join_all(futures).await {
+            match result {
+                Ok(Some(command)) => return Some(command),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(error = %error, "command poll failed"),
+            }
+        }
+        None
     }
 
     async fn execute(&self, command: Command) {
@@ -153,19 +182,22 @@ impl Agent {
             node: command.node,
             result,
         };
-        let url = format!(
-            "{}/api/v1/results",
-            self.config.coordinator_url.trim_end_matches('/')
-        );
-        if let Err(error) = self
-            .client
-            .post(url)
-            .json(&payload)
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-        {
-            tracing::warn!(error = %error, "speedtest result post failed");
+        let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
+            let payload = payload.clone();
+            async move {
+                self.client
+                    .post(format!("{base}/api/v1/results"))
+                    .json(&payload)
+                    .timeout(Duration::from_secs(6))
+                    .send()
+                    .await
+                    .map(|_| node)
+            }
+        });
+        for result in join_all(futures).await {
+            if let Err(error) = result {
+                tracing::warn!(error = %error, "speedtest result replication failed");
+            }
         }
     }
 }

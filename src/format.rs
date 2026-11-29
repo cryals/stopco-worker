@@ -141,6 +141,7 @@ mod tests {
             key: "RU-1".to_string(),
             ip: "139.100.232.95".to_string(),
             wg_ip: "10.8.0.6".to_string(),
+            priority: 40,
             flag: "RU".to_string(),
             front_proxy_label: "NGINX".to_string(),
             tunnels: vec![],

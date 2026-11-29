@@ -50,7 +50,18 @@ pub struct ProxyApiResponse {
 pub struct Command {
     pub id: String,
     pub node: String,
+    pub term: u64,
     pub kind: CommandKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Gossip {
+    pub node: String,
+    pub priority: u8,
+    pub term: u64,
+    pub leader: Option<String>,
+    pub telegram_offset: i64,
+    pub timestamp: i64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -3,7 +3,7 @@ use crate::{
     config::{Config, NodeDefinition},
     format::{self, NodeView, TunnelView},
     models::{
-        now_timestamp, Command, CommandKind, CommandResult, HealthState, Heartbeat,
+        now_timestamp, Command, CommandKind, CommandResult, Gossip, HealthState, Heartbeat,
         ProxyApiResponse, ProxyInfo, SpeedtestResult,
     },
     telegram::TelegramClient,
@@ -18,12 +18,16 @@ use axum::{
     Router,
 };
 use chrono::{Datelike, FixedOffset, NaiveDate};
+use futures::future::join_all;
 use reqwest::Client;
 use serde::Serialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::{oneshot, OwnedSemaphorePermit, RwLock, Semaphore};
@@ -36,6 +40,11 @@ type Shared = Arc<Coordinator>;
 struct NodeRuntime {
     heartbeat: Option<Heartbeat>,
     last_seen: Option<Instant>,
+}
+
+struct PeerRuntime {
+    last_seen: Instant,
+    telegram_offset: i64,
 }
 
 #[derive(Clone, Default)]
@@ -54,7 +63,11 @@ struct ActiveCommand {
 }
 
 struct Inner {
-    started_at: Instant,
+    peers: HashMap<String, PeerRuntime>,
+    leader: Option<String>,
+    term: u64,
+    leader_since: Option<Instant>,
+    telegram_offset: i64,
     nodes: HashMap<String, NodeRuntime>,
     proxies: Vec<ProxyInfo>,
     proxy_api_ok: bool,
@@ -75,6 +88,7 @@ pub struct Coordinator {
     server_identity: ServerIdentity,
     telegram: TelegramClient,
     inner: RwLock<Inner>,
+    is_leader: Arc<AtomicBool>,
     speedtest_slots: Arc<Semaphore>,
 }
 
@@ -98,7 +112,11 @@ impl Coordinator {
             server_identity,
             telegram,
             inner: RwLock::new(Inner {
-                started_at: Instant::now(),
+                peers: HashMap::new(),
+                leader: None,
+                term: 0,
+                leader_since: None,
+                telegram_offset: 0,
                 nodes: HashMap::new(),
                 proxies: Vec::new(),
                 proxy_api_ok: false,
@@ -111,6 +129,7 @@ impl Coordinator {
                 chat_last_command: HashMap::new(),
                 chat_last_speedtest: HashMap::new(),
             }),
+            is_leader: Arc::new(AtomicBool::new(false)),
             speedtest_slots: Arc::new(Semaphore::new(1)),
         }
     }
@@ -130,6 +149,10 @@ impl Coordinator {
         let nightly = tokio::spawn(async move { nightly_state.nightly_loop().await });
         let telegram_state = self.clone();
         let telegram = tokio::spawn(async move { telegram_state.telegram_loop().await });
+        let gossip_state = self.clone();
+        let gossip = tokio::spawn(async move { gossip_state.gossip_loop().await });
+        let election_state = self.clone();
+        let election = tokio::spawn(async move { election_state.election_loop().await });
 
         tokio::select! {
             result = local_agent => result.context("local agent task")??,
@@ -138,6 +161,8 @@ impl Coordinator {
             result = monitor => result.context("monitor task")??,
             result = nightly => result.context("nightly task")??,
             result = telegram => result.context("telegram task")??,
+            result = gossip => result.context("gossip task")??,
+            result = election => result.context("election task")??,
         }
         Ok(())
     }
@@ -148,6 +173,7 @@ impl Coordinator {
         let app = Router::new()
             .route("/health", get(|| async { "ok" }))
             .route("/api/v1/ingest", post(ingest))
+            .route("/api/v1/gossip", post(accept_gossip))
             .route("/api/v1/commands/{node}", get(next_command))
             .route("/api/v1/results", post(accept_result))
             .layer(DefaultBodyLimit::max(16 * 1024))
@@ -165,6 +191,103 @@ impl Coordinator {
             .await
             .context("coordinator API")?;
         Ok(())
+    }
+
+    async fn gossip_loop(self: Arc<Self>) -> Result<()> {
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            ticker.tick().await;
+            let gossip = {
+                let inner = self.inner.read().await;
+                Gossip {
+                    node: self.config.node_name.clone(),
+                    priority: self.config.local_node().priority,
+                    term: inner.term,
+                    leader: inner.leader.clone(),
+                    telegram_offset: inner.telegram_offset,
+                    timestamp: now_timestamp(),
+                }
+            };
+            let client = self.internal_client.clone();
+            let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
+                let client = client.clone();
+                let gossip = gossip.clone();
+                async move {
+                    client
+                        .post(format!("{base}/api/v1/gossip"))
+                        .json(&gossip)
+                        .timeout(Duration::from_secs(5))
+                        .send()
+                        .await
+                        .map(|_| node)
+                }
+            });
+            for result in join_all(futures).await {
+                if let Err(error) = result {
+                    tracing::warn!(error = %error, "gossip replication failed");
+                }
+            }
+        }
+    }
+
+    async fn election_loop(self: Arc<Self>) -> Result<()> {
+        let mut ticker = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            ticker.tick().await;
+            let mut inner = self.inner.write().await;
+            let now = Instant::now();
+            let alive = self
+                .config
+                .nodes
+                .iter()
+                .filter(|definition| {
+                    definition.key == self.config.node_name
+                        || inner
+                            .peers
+                            .get(&definition.key)
+                            .map(|peer| {
+                                now.duration_since(peer.last_seen) <= Duration::from_secs(15)
+                            })
+                            .unwrap_or(false)
+                })
+                .map(|definition| definition.key.clone())
+                .collect::<HashSet<_>>();
+            if !has_quorum(alive.len(), self.config.nodes.len()) {
+                if inner.leader.take().is_some() {
+                    info!(node = %self.config.node_name, "lost leader quorum");
+                }
+                inner.leader_since = None;
+                self.is_leader.store(false, Ordering::Release);
+                continue;
+            }
+            let candidate = preferred_candidate(&self.config.nodes, &alive)
+                .map(|definition| definition.key.clone())
+                .expect("majority is non-empty");
+            if candidate == self.config.node_name {
+                if inner.leader.as_deref() != Some(self.config.node_name.as_str()) {
+                    inner.term = inner.term.saturating_add(1);
+                    inner.leader = Some(candidate);
+                    inner.leader_since = Some(now);
+                    inner.alert_state.clear();
+                    inner.last_alert.clear();
+                    inner.telegram_offset = inner
+                        .peers
+                        .values()
+                        .map(|peer| peer.telegram_offset)
+                        .max()
+                        .unwrap_or(0);
+                    self.is_leader.store(true, Ordering::Release);
+                    info!(node = %self.config.node_name, term = inner.term, "became leader");
+                }
+            } else {
+                if inner.leader.as_deref() != Some(candidate.as_str()) {
+                    info!(node = %self.config.node_name, leader = %candidate, "leader observed");
+                }
+                inner.leader = Some(candidate);
+                inner.leader_since = None;
+                self.is_leader.store(false, Ordering::Release);
+            }
+        }
     }
 
     async fn proxy_loop(self: Arc<Self>) -> Result<()> {
@@ -219,11 +342,16 @@ impl Coordinator {
         let mut ticker = tokio::time::interval(Duration::from_secs(5));
         loop {
             ticker.tick().await;
+            if !self.is_leader.load(Ordering::Acquire) {
+                continue;
+            }
             let events = {
                 let mut inner = self.inner.write().await;
                 let now = Instant::now();
-                let alerting_enabled =
-                    now.duration_since(inner.started_at) > Duration::from_secs(60);
+                let alerting_enabled = inner
+                    .leader_since
+                    .map(|since| now.duration_since(since) > Duration::from_secs(30))
+                    .unwrap_or(false);
                 let mut events = Vec::new();
                 for definition in &self.config.nodes {
                     let runtime = inner.nodes.get(&definition.key);
@@ -325,6 +453,9 @@ impl Coordinator {
                 events
             };
             for event in events {
+                if !self.is_leader.load(Ordering::Acquire) {
+                    break;
+                }
                 match self
                     .telegram
                     .send_message(self.config.alert_chat_id, &event)
@@ -399,13 +530,21 @@ impl Coordinator {
     }
 
     async fn telegram_loop(self: Arc<Self>) -> Result<()> {
-        let mut offset = 0;
         let permits = Arc::new(Semaphore::new(8));
         loop {
+            if !self.is_leader.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            let offset = self.inner.read().await.telegram_offset;
             match self.telegram.get_updates(offset).await {
                 Ok(updates) => {
                     for update in updates {
-                        offset = offset.max(update.update_id + 1);
+                        let next_offset = {
+                            let inner = self.inner.read().await;
+                            inner.telegram_offset.max(update.update_id + 1)
+                        };
+                        self.inner.write().await.telegram_offset = next_offset;
                         let Some(message) = update.message else {
                             continue;
                         };
@@ -576,6 +715,9 @@ impl Coordinator {
         &self,
         node: &str,
     ) -> Result<oneshot::Receiver<Result<SpeedtestResult, String>>> {
+        if !self.is_leader.load(Ordering::Acquire) {
+            anyhow::bail!("not leader");
+        }
         {
             let inner = self.inner.read().await;
             if inner
@@ -602,9 +744,11 @@ impl Coordinator {
         }
         let id = format!("{node}-{}", now_timestamp());
         let (sender, receiver) = oneshot::channel();
+        let term = inner.term;
         inner.commands.push_back(Command {
             id: id.clone(),
             node: node.to_string(),
+            term,
             kind: CommandKind::Speedtest,
         });
         inner.active_commands.insert(
@@ -627,6 +771,9 @@ impl Coordinator {
             let wait = seconds_to_next_midnight_msk();
             info!(seconds = wait, "next nightly Speedtest");
             tokio::time::sleep(Duration::from_secs(wait.max(1) as u64)).await;
+            if !self.is_leader.load(Ordering::Acquire) {
+                continue;
+            }
             for definition in &self.config.nodes {
                 match self.queue_speedtest(&definition.key).await {
                     Ok(receiver) => {
@@ -643,6 +790,20 @@ impl Coordinator {
             }
         }
     }
+}
+
+fn has_quorum(alive: usize, total: usize) -> bool {
+    total > 0 && alive > total / 2
+}
+
+fn preferred_candidate<'a>(
+    nodes: &'a [NodeDefinition],
+    alive: &HashSet<String>,
+) -> Option<&'a NodeDefinition> {
+    nodes
+        .iter()
+        .filter(|node| alive.contains(&node.key))
+        .min_by_key(|node| node.priority)
 }
 
 fn collect_transition(
@@ -677,6 +838,36 @@ fn collect_transition(
     ));
 }
 
+async fn accept_gossip(
+    State(shared): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(gossip): Json<Gossip>,
+) -> Response {
+    if !authorized_node(&shared, &addr, &gossip.node) {
+        return error_response(StatusCode::FORBIDDEN, "node identity mismatch");
+    }
+    let Some(definition) = shared
+        .config
+        .nodes
+        .iter()
+        .find(|node| node.key == gossip.node)
+    else {
+        return error_response(StatusCode::NOT_FOUND, "unknown node");
+    };
+    if definition.priority != gossip.priority {
+        return error_response(StatusCode::FORBIDDEN, "priority mismatch");
+    }
+    let mut inner = shared.inner.write().await;
+    inner.peers.insert(
+        gossip.node,
+        PeerRuntime {
+            last_seen: Instant::now(),
+            telegram_offset: gossip.telegram_offset,
+        },
+    );
+    StatusCode::OK.into_response()
+}
+
 async fn ingest(
     State(shared): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -699,6 +890,9 @@ async fn next_command(
 ) -> Response {
     if !authorized_node(&shared, &addr, &node) {
         return error_response(StatusCode::FORBIDDEN, "node identity mismatch");
+    }
+    if !shared.is_leader.load(Ordering::Acquire) {
+        return StatusCode::NO_CONTENT.into_response();
     }
     let mut inner = shared.inner.write().await;
     let Some(index) = inner
@@ -799,5 +993,30 @@ mod tests {
     fn next_midnight_is_positive() {
         assert!(seconds_to_next_midnight_msk() > 0);
         assert!(seconds_to_next_midnight_msk() <= 86_400);
+    }
+
+    #[test]
+    fn election_requires_majority_and_prefers_priority() {
+        let config: crate::config::Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        assert!(!has_quorum(2, 5));
+        assert!(has_quorum(3, 5));
+        let alive = HashSet::from(["PL-1".to_string(), "DE-1".to_string(), "SE-1".to_string()]);
+        let candidate = preferred_candidate(&config.nodes, &alive).expect("candidate");
+        assert_eq!(candidate.key, "DE-1");
+        let alive_without_de =
+            HashSet::from(["PL-1".to_string(), "SE-1".to_string(), "RU-1".to_string()]);
+        assert_eq!(
+            preferred_candidate(&config.nodes, &alive_without_de)
+                .expect("candidate")
+                .key,
+            "PL-1"
+        );
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_is_normalized() {
+        let mapped = std::net::IpAddr::V6("::ffff:10.8.0.6".parse().expect("ipv6"));
+        assert_eq!(normalize_ip(mapped).to_string(), "10.8.0.6");
     }
 }

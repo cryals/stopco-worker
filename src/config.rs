@@ -7,6 +7,7 @@ use std::{fs, path::PathBuf};
 pub enum Mode {
     Agent,
     Coordinator,
+    Worker,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -31,6 +32,7 @@ pub struct NodeDefinition {
     pub key: String,
     pub ip: String,
     pub wg_ip: String,
+    pub priority: u8,
     pub flag: String,
     pub front_proxy_label: String,
     pub tunnels: Vec<TunnelDefinition>,
@@ -99,7 +101,7 @@ impl Config {
         if !self.public_api_url.starts_with("https://") {
             anyhow::bail!("public_api_url must use https");
         }
-        if self.mode == Mode::Coordinator {
+        if matches!(self.mode, Mode::Coordinator | Mode::Worker) {
             self.listen_addr
                 .parse::<std::net::SocketAddr>()
                 .with_context(|| "invalid listen_addr")?;
@@ -112,6 +114,14 @@ impl Config {
             .iter()
             .find(|node| node.key == self.node_name)
             .expect("validated node_name")
+    }
+
+    pub fn peer_urls(&self) -> Vec<(String, String)> {
+        self.nodes
+            .iter()
+            .filter(|node| node.key != self.node_name)
+            .map(|node| (node.key.clone(), format!("https://{}:8787", node.wg_ip)))
+            .collect()
     }
 }
 

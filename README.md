@@ -1,11 +1,13 @@
 # Stopco Worker
 
-Low-resource Rust worker for Stopco node, tunnel and proxy health. One binary runs in two modes:
+Low-resource Rust worker for Stopco node, tunnel and proxy health. One binary runs the unified `worker` mode on all five nodes:
 
-- `agent` on RU-1, RU-2, PL-1 and SE-1;
-- `coordinator` on DE-1, which also collects local DE metrics.
+- RU-1, RU-2, PL-1, DE-1 and SE-1 collect metrics, proxy health and replicate state over a private mTLS full mesh;
+- a majority-based leader election selects the highest-priority alive worker;
+- only the leader runs Telegram alerts, the public bot and nightly Speedtests;
+- if the leader disappears, another worker takes over automatically within about 15 seconds.
 
-The coordinator exposes a private mTLS API over WireGuard, polls the public Xray Checker API, sends Telegram alerts and runs the public status bot.
+Legacy `agent` and `coordinator` modes remain available for compatibility.
 
 ## Commands
 
@@ -24,7 +26,7 @@ Internal traffic uses mutual TLS:
 - private offline CA;
 - unique client certificate/private key per node;
 - coordinator server certificate pinned through the private CA and SAN `10.8.0.1`;
-- coordinator additionally binds each request to the node's WireGuard source IP;
+- each worker binds requests to the node's WireGuard source IP;
 - WireGuard remains the outer network boundary;
 - Telegram token and private keys are injected through systemd credentials, never stored in Git.
 
@@ -61,17 +63,13 @@ Certificates last 825 days; the CA lasts 3650 days.
 
 Prerequisites: Linux x86_64, systemd, Docker, `/usr/local/bin/speedtest` (official Ookla CLI).
 
-Agent:
+Unified worker (recommended):
 
 ```bash
-sudo ./deploy/install.sh agent ./stopco-worker ./config.toml ./credentials
+sudo ./deploy/install.sh worker ./stopco-worker ./config.toml ./credentials
 ```
 
-Coordinator:
-
-```bash
-sudo ./deploy/install.sh coordinator ./stopco-worker ./config.toml ./credentials
-```
+Legacy modes remain available with `agent` or `coordinator` as the first argument.
 
 The credentials directory must contain the files listed above. The installer sets `0600` permissions, validates the unit and starts `stopco-worker.service`.
 
@@ -83,7 +81,8 @@ See `deploy/config.example.toml`. Important fields:
 - `node_name`: local node key, for example `DE-1`;
 - `coordinator_url`: `https://10.8.0.1:8787`;
 - `listen_addr`: coordinator WireGuard bind address;
-- `nodes[].wg_ip`: expected source IP for mTLS authorization;
+- `nodes[].wg_ip`: expected source IP for mTLS authorization and peer endpoint;
+- `nodes[].priority`: lower value means preferred leader;
 - `nodes[].tunnels[].proxy_contains`: substring used to map Xray Checker proxy names;
 - `services`: Docker container, systemd unit or TCP target checks;
 - `alert_chat_id`: Telegram chat for transition alerts.
