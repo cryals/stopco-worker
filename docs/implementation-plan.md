@@ -1,54 +1,57 @@
-# Stopco Worker — implementation plan
+# Stopco Worker — decentralized implementation plan
 
-## 1. Project skeleton and contracts
+## 1. Unified worker and contracts
 
-- [ ] Initialize Cargo project, Rust 2021 edition, Linux target.
-- [ ] Add minimal dependencies: tokio, reqwest/rustls, serde, serde_json, toml, chrono, tracing, axum, tower-http.
-- [ ] Define shared DTOs for heartbeat, command, speedtest result, proxy status and node configuration.
-- [ ] Add configuration loader with credential-file support and validation.
-- [ ] Add TLS module: offline CA, coordinator server cert/key, per-node client cert/key, mTLS client/server builders.
+- [x] Initialize Cargo project and shared DTOs.
+- [x] Add configuration loader and credential-file support.
+- [ ] Add `worker` mode and per-node `priority`/`wg_ip` definitions.
+- [ ] Add gossip DTO and peer runtime state.
 
-## 2. Agent mode
+## 2. mTLS full mesh
 
-- [ ] Collect CPU, RAM and disk metrics from `/proc` and `statvfs`.
-- [ ] Check Remnanode container and configured front-proxy service/container.
-- [ ] Push heartbeat every 15 seconds with bounded retry.
-- [ ] Poll command queue every 5 seconds.
-- [ ] Execute Ookla Speedtest CLI, parse JSON and post result.
-- [ ] Keep last successful Speedtest result in memory/local state for status.
+- [x] Private CA and unique client certificates.
+- [ ] Issue a unique server certificate for every node with SAN = that node's WG IP.
+- [ ] Every worker binds its own mTLS API.
+- [ ] Agents trust the CA and verify each peer server certificate.
+- [ ] Negative tests: missing/untrusted cert, wrong source IP, follower command rejection.
 
-## 3. Coordinator mode
+## 3. Replication and agent behavior
 
-- [ ] Bind mTLS internal API on DE WireGuard address and authorize node identity by certificate plus source WG IP.
-- [ ] Accept heartbeats, track stale state and alert transitions.
-- [ ] Poll Xray Checker public proxy API every 30 seconds.
-- [ ] Map proxy names to node tunnels using configuration.
-- [ ] Serve command queue and accept speedtest results.
-- [ ] Schedule nightly Speedtests at 00:00 Europe/Moscow, sequentially.
+- [ ] Push heartbeats to all peer endpoints every 15 seconds.
+- [ ] Poll commands from all peers every 5 seconds.
+- [ ] Deduplicate command IDs and post results to all peers.
+- [ ] Keep last Speedtest locally and include it in every heartbeat.
 
-## 4. Telegram bot
+## 4. Leader election
 
-- [ ] Long-poll `getUpdates` with bounded timeout and retry.
-- [ ] Implement `/start`, `/ping`, `/status`, `/speedtest`.
-- [ ] Format status blocks exactly as approved.
-- [ ] Add per-chat rate limiting and one global Speedtest slot.
-- [ ] Send down/recovery/stale alerts with cooldown.
+- [ ] Gossip every 5 seconds with node key, priority, term and observed leader.
+- [ ] Track peer liveness with a 15-second timeout.
+- [ ] Elect the highest-priority alive node only with a reachable majority.
+- [ ] Gate command serving, alerts, Telegram polling and nightly Speedtests on leadership.
+- [ ] Reset alert state on leadership acquisition to avoid missed transitions.
 
-## 5. Quality gates
+## 5. Coordinator features on every worker
 
-- [ ] Unit tests for parsing, mapping, formatting and state transitions.
-- [ ] Mock integration tests for agent API, Telegram API and proxy API.
-- [ ] Negative mTLS tests: missing cert, untrusted cert, wrong node/source IP, expired cert.
-- [ ] Run fmt, check, test and clippy with warnings denied.
+- [ ] Accept replicated heartbeats/results on every worker.
+- [ ] Poll Xray Checker API on every worker.
+- [ ] Run status formatting and health state machines everywhere.
+- [ ] Telegram `/start`, `/ping`, `/status`, `/speedtest` only on leader.
+- [ ] Nightly Speedtests at 00:00 Europe/Moscow only on leader.
 
-## 6. Packaging and deployment
+## 6. Quality gates
 
-- [ ] Add systemd units, installer, example config and README.
-- [ ] Add GitHub Actions release build for Linux x86_64.
-- [ ] Build binary and deploy coordinator to DE-1.
-- [ ] Deploy agents to RU-1, RU-2, PL-1 and SE-1.
-- [ ] Verify services, `/ping`, `/status`, forced Speedtest and alert transition.
+- [ ] Unit tests for election, quorum, command dedupe, formatting and parsing.
+- [ ] Integration tests for mTLS API, replication and leader transitions.
+- [ ] Run fmt, check, test, clippy and cargo audit.
+
+## 7. Packaging and deployment
+
+- [ ] Unified hardened systemd unit and `worker` installer role.
+- [ ] GitHub Actions release build for Linux x86_64.
+- [ ] Deploy identical worker bundles to all five nodes.
+- [ ] Verify all services, mTLS APIs, Telegram commands and forced Speedtest.
+- [ ] Stop preferred leader, prove automatic failover and recovery.
 
 ## Stop condition
 
-The task is complete when all five nodes report fresh heartbeats, all commands work, one forced Speedtest returns a valid result URL, and a simulated worker outage produces one Telegram alert followed by one recovery alert.
+All five nodes run the same worker, replicate fresh state, and survive loss of any one node. The Telegram bot moves to another leader within 15 seconds, `/status` remains complete, and no duplicate alerts or Speedtests are produced.

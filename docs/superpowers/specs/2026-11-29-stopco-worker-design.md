@@ -5,25 +5,30 @@ Status: approved for implementation
 
 ## Goal
 
-A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. DE-1 also runs the coordinator and public Telegram bot. The system reports node resources, local services, end-to-end tunnels/proxies, sends transition alerts, and runs on-demand or nightly Ookla Speedtests.
+A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. Every node runs the same worker, collects and replicates health state, and participates in majority-based leader election. The elected leader runs the public Telegram bot, alerts and nightly Ookla Speedtests; any node can take over automatically.
 
 ## Architecture
 
 ```text
-RU-1 agent ----\
-RU-2 agent -----\
-PL-1 agent ------+--> POST heartbeats over WireGuard --> DE-1 coordinator
-SE-1 agent ----/                                         |-- Telegram Bot API
-                                                            |-- Xray Checker public API
-                                                            |-- command queue / speedtest results
+ RU-1 worker <---mTLS/gossip---> RU-2 worker
+     |                              |
+     +----------- PL-1 worker ------+
+     |                              |
+     +----------- DE-1 worker ------+
+     |                              |
+     +----------- SE-1 worker ------+
+
+ leader (majority election) --> Telegram Bot API
+ every worker ----------------> Xray Checker public API
+ every worker <---replicated heartbeats/commands/results--->
 ```
 
-- One binary, two modes: `agent` and `coordinator`.
-- Coordinator listens only on the DE WireGuard address (`10.8.0.1:8787`) using HTTPS with mutual TLS.
-- Every agent has its own private key and CA-signed client certificate. The coordinator requires a trusted client certificate and additionally requires the connection source to match the requested node's configured WireGuard IP.
-- Agents trust only the private CA and verify the coordinator server certificate for `10.8.0.1`. The CA private key is generated offline and is never deployed to nodes or committed to Git.
-- Agents push a heartbeat every 15 seconds and poll for commands every 5 seconds.
-- WireGuard provides network isolation/encryption in depth; mTLS provides cryptographic peer identity and prevents unauthenticated API access.
+- One binary, one unified `worker` mode; legacy `agent`/`coordinator` modes remain for compatibility.
+- Every worker listens on its own WireGuard address using HTTPS with mutual TLS and has a unique server/client certificate pair.
+- Every worker pushes heartbeats, gossip and command results to all peers; every worker polls commands from all peers and deduplicates command IDs.
+- Leader is the highest-priority alive node when at least a majority of workers is reachable. Heartbeat timeout is 15 seconds; election runs every 2 seconds.
+- Only the leader serves queued commands, sends alerts, polls Telegram and runs nightly Speedtests. Followers continue collecting and replicating state.
+- WireGuard provides network isolation/encryption in depth; mTLS provides cryptographic peer identity and source-IP binding.
 - Telegram bot uses long polling. No administrator allowlist; per-chat rate limits and a global speedtest semaphore prevent abuse.
 
 ## Data contract
@@ -104,19 +109,19 @@ Status format:
 
 ## Resource budget
 
-- Agents: target RSS below 20 MiB, one Tokio worker, no browser/runtime dependencies.
-- Coordinator: target RSS below 60 MiB, two Tokio workers.
-- Heartbeat/command traffic: under 1 KiB/s per agent.
-- systemd limits: agents `MemoryMax=64M`, coordinator `MemoryMax=128M`, `CPUQuota=50%`.
+- Every worker: target RSS below 20 MiB, no browser/runtime dependencies.
+- Heartbeat/gossip/command traffic: under 2 KiB/s per node in steady state.
+- systemd limits on every node: `MemoryMax=128M`, `CPUQuota=50%`.
 
 ## Deployment
 
 - Binary: `/usr/local/bin/stopco-worker`.
-- Config: `/etc/stopco-worker/config.toml`, mode `0600`.
-- Secrets/identity: `/etc/stopco-worker/credentials/telegram-token` (coordinator), `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem`, `ca.pem`, all mode `0600` and injected with systemd `LoadCredential=`.
-- Units: `stopco-worker.service`; coordinator mode only on DE-1.
+- Config: `/etc/stopco-worker/config.toml`, mode `0600`, `mode = "worker"` on all nodes.
+- Secrets/identity: `/etc/stopco-worker/credentials/telegram-token`, `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem`, `ca.pem`, all mode `0600` and injected with systemd `LoadCredential=`.
+- Each node has a unique server certificate whose SAN contains only that node's WireGuard IP.
+- Unit: one hardened `stopco-worker.service` on every node.
 - Logs: journald, structured text, no tokens or full proxy configs.
-- Installer supports `coordinator` and `agent` roles and is idempotent.
+- Installer supports `worker`, `coordinator` and `agent` roles and is idempotent.
 
 ## Security and failure behavior
 
@@ -133,7 +138,7 @@ Status format:
 
 | Asset | Entry point | Attacker capability | Control | Evidence |
 |---|---|---|---|---|
-| Internal status/control API | DE `10.8.0.1:8787` | Network access to WireGuard, no node key | mTLS, private CA, source-IP binding | Requests without/invalid cert fail; cross-node identity fails |
+| Internal status/control API | Every worker WG IP on port 8787 | Network access to WireGuard, no node key | mTLS, private CA, source-IP binding, majority leader gate | Requests without/invalid cert fail; cross-node identity fails; followers do not issue commands |
 | Agent private key | Node credential store | Local root compromise | `0600`, systemd credentials, one key per node | Keys are distinct; revocation requires CA rotation/revocation list |
 | Coordinator identity | Agent TLS client | Rogue server on WG | Private CA + server SAN pinning | Agent rejects unknown/self-signed server cert |
 | Telegram bot token | Coordinator credential store | Local root compromise | `0600`, systemd credentials, no token in Git/logs | Secret scan and service inspection |
@@ -145,7 +150,7 @@ Status format:
 - Integration tests: mock agent heartbeat/command server, mock Telegram API, mock Xray Checker API.
 - Gates: `cargo fmt --check`, `cargo check --all-targets`, `cargo test --all-targets`, `cargo clippy --all-targets -- -D warnings`.
 - GitHub Actions builds `x86_64-unknown-linux-gnu` release artifacts.
-- Deployment proof: systemd active on all five nodes, coordinator reachable over WG, `/ping`, `/status`, forced Speedtest, alert transition test.
+- Deployment proof: systemd active on all five nodes, every mTLS API reachable, `/ping`, `/status`, forced Speedtest, alert transition test, leader failover test with the preferred node stopped.
 
 ## Out of scope
 
