@@ -247,14 +247,19 @@ impl Coordinator {
                         .iter()
                         .map(|tunnel| {
                             let state = self.tunnel_state(definition, tunnel, &inner);
-                            let confirmed_down = state == HealthState::Down
-                                && inner
-                                    .tunnel_down_counts
-                                    .get(&format!("{}:{}", definition.key, tunnel.label))
-                                    .copied()
-                                    .unwrap_or(0)
-                                    >= 2;
-                            (tunnel.label.clone(), confirmed_down)
+                            let confirmed = match state {
+                                HealthState::Down => {
+                                    let count = inner
+                                        .tunnel_down_counts
+                                        .get(&format!("{}:{}", definition.key, tunnel.label))
+                                        .copied()
+                                        .unwrap_or(0);
+                                    (count >= 2).then_some(true)
+                                }
+                                HealthState::Up => Some(false),
+                                HealthState::Unknown => None,
+                            };
+                            (tunnel.label.clone(), confirmed)
                         })
                         .collect::<Vec<_>>();
                     if alerting_enabled {
@@ -287,7 +292,8 @@ impl Coordinator {
                             &mut inner.last_alert,
                             &mut events,
                         );
-                        for (label, down) in tunnels {
+                        for (label, confirmed) in tunnels {
+                            let Some(down) = confirmed else { continue };
                             let was_down = previous.tunnels.entry(label.clone()).or_insert(false);
                             collect_transition(
                                 definition,
@@ -741,8 +747,19 @@ fn authorized_node(shared: &Coordinator, addr: &SocketAddr, node: &str) -> bool 
         .nodes
         .iter()
         .find(|definition| definition.key == node)
-        .map(|definition| definition.wg_ip == addr.ip().to_string())
+        .and_then(|definition| definition.wg_ip.parse::<std::net::IpAddr>().ok())
+        .map(|expected| normalize_ip(expected) == normalize_ip(addr.ip()))
         .unwrap_or(false)
+}
+
+fn normalize_ip(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(std::net::IpAddr::V4)
+            .unwrap_or(std::net::IpAddr::V6(ip)),
+        other => other,
+    }
 }
 
 fn error_response(status: StatusCode, error: &str) -> Response {
