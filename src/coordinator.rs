@@ -296,6 +296,7 @@ impl Coordinator {
             ticker.tick().await;
             match self.fetch_proxies().await {
                 Ok(proxies) => {
+                    let count = proxies.len();
                     let mut inner = self.inner.write().await;
                     inner.proxies = proxies;
                     inner.proxy_api_ok = true;
@@ -311,6 +312,7 @@ impl Coordinator {
                             }
                         }
                     }
+                    info!(count, "proxy API refreshed");
                 }
                 Err(error) => {
                     warn!(error = %error, "proxy API poll failed");
@@ -321,10 +323,24 @@ impl Coordinator {
     }
 
     async fn fetch_proxies(&self) -> Result<Vec<ProxyInfo>> {
+        match tokio::time::timeout(Duration::from_secs(12), self.fetch_proxies_http()).await {
+            Ok(Ok(proxies)) => Ok(proxies),
+            Ok(Err(error)) => {
+                warn!(error = %error, "reqwest proxy API failed; using curl fallback");
+                self.fetch_proxies_curl().await
+            }
+            Err(_) => {
+                warn!("reqwest proxy API timed out; using curl fallback");
+                self.fetch_proxies_curl().await
+            }
+        }
+    }
+
+    async fn fetch_proxies_http(&self) -> Result<Vec<ProxyInfo>> {
         let response = self
             .client
             .get(&self.config.public_api_url)
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(8))
             .send()
             .await
             .context("fetch proxy API")?;
@@ -334,6 +350,30 @@ impl Coordinator {
         let body: ProxyApiResponse = response.json().await.context("decode proxy API")?;
         if !body.success {
             anyhow::bail!("proxy API success=false");
+        }
+        Ok(body.data)
+    }
+
+    async fn fetch_proxies_curl(&self) -> Result<Vec<ProxyInfo>> {
+        let output = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::process::Command::new("curl")
+                .args(["-4", "-fsS", "--max-time", "8", &self.config.public_api_url])
+                .output(),
+        )
+        .await
+        .context("curl proxy API timeout")?
+        .context("start curl proxy API")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "curl proxy API failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let body: ProxyApiResponse =
+            serde_json::from_slice(&output.stdout).context("decode curl proxy API")?;
+        if !body.success {
+            anyhow::bail!("curl proxy API success=false");
         }
         Ok(body.data)
     }

@@ -21,6 +21,7 @@ fn http_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(20))
+        .http1_only()
         .redirect(reqwest::redirect::Policy::limited(3))
 }
 
