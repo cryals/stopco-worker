@@ -2,6 +2,16 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.3.6] - 2026-11-30
+
+### Fixed
+
+- Direct leader heartbeats no longer reset a pending preemption timer on a higher-priority node.
+
+### Added
+
+- Regression test for priority-based preemption.
+
 ## [0.3.5] - 2026-11-30
 
 ### Fixed
@@ -89,4 +99,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.6...HEAD

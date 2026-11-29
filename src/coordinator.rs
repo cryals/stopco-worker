@@ -426,7 +426,7 @@ impl Coordinator {
                         })
                         .map(|node| node.priority);
                     let preempt = leader_priority
-                        .map(|priority| self.config.local_node().priority < priority)
+                        .map(|priority| should_preempt(self.config.local_node().priority, priority))
                         .unwrap_or(false);
                     let now_timestamp = now_timestamp();
                     let leader_lease_valid = inner.leader.is_some()
@@ -1482,8 +1482,19 @@ async fn accept_gossip(
             gossip.telegram_offset,
         ));
         inner.telegram_offset = gossip.telegram_offset;
-        inner.election_started = None;
-        inner.election_eligible_at = None;
+        let leader_priority = shared
+            .config
+            .nodes
+            .iter()
+            .find(|node| Some(node.key.as_str()) == gossip.leader.as_deref())
+            .map(|node| node.priority);
+        if !leader_priority
+            .map(|priority| should_preempt(shared.config.local_node().priority, priority))
+            .unwrap_or(false)
+        {
+            inner.election_started = None;
+            inner.election_eligible_at = None;
+        }
         shared.is_leader.store(false, Ordering::Release);
     } else if inner.leader.is_none() && valid_leader {
         inner.leader = gossip.leader.clone();
@@ -1748,6 +1759,10 @@ fn error_response(status: StatusCode, error: &str) -> Response {
         .into_response()
 }
 
+fn should_preempt(local_priority: u8, leader_priority: u8) -> bool {
+    local_priority < leader_priority
+}
+
 fn campaign_delay(local_priority: u8, preferred_priority: Option<u8>) -> Duration {
     let local = Duration::from_secs(u64::from((local_priority / 10).max(1)));
     let fallback = preferred_priority
@@ -1782,6 +1797,13 @@ mod tests {
     fn next_midnight_is_positive() {
         assert!(seconds_to_next_midnight_msk() > 0);
         assert!(seconds_to_next_midnight_msk() <= 86_400);
+    }
+
+    #[test]
+    fn higher_priority_node_can_preempt() {
+        assert!(should_preempt(20, 30));
+        assert!(!should_preempt(30, 20));
+        assert!(!should_preempt(20, 20));
     }
 
     #[test]
