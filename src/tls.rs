@@ -1,8 +1,11 @@
 use anyhow::{Context, Result};
 use reqwest::{Certificate, Client, ClientBuilder, Identity};
-use rustls::{server::WebPkiClientVerifier, RootCertStore, ServerConfig};
-use rustls_pemfile::{certs, private_key};
-use std::{fs, io::BufReader, path::PathBuf, sync::Arc};
+use rustls::{
+    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
+    server::WebPkiClientVerifier,
+    RootCertStore, ServerConfig,
+};
+use std::{fs, path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 pub struct AgentIdentity {
@@ -47,28 +50,18 @@ pub fn build_agent_client(builder: ClientBuilder, identity: AgentIdentity) -> Re
 }
 
 pub fn build_server_config(identity: ServerIdentity) -> Result<Arc<ServerConfig>> {
-    let mut ca_reader = BufReader::new(identity.ca.as_slice());
-    let ca_certs = certs(&mut ca_reader)
-        .collect::<Result<Vec<_>, _>>()
-        .context("parse CA certificates")?;
+    let ca_cert = CertificateDer::from_pem_slice(&identity.ca).context("parse CA certificate")?;
     let mut roots = RootCertStore::empty();
-    for cert in ca_certs {
-        roots.add(cert).context("add CA certificate")?;
-    }
+    roots.add(ca_cert).context("add CA certificate")?;
     let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
         .build()
         .context("build client certificate verifier")?;
-    let mut cert_reader = BufReader::new(identity.cert.as_slice());
-    let certs = certs(&mut cert_reader)
-        .collect::<Result<Vec<_>, _>>()
-        .context("parse server certificates")?;
-    let mut key_reader = BufReader::new(identity.key.as_slice());
-    let key = private_key(&mut key_reader)
-        .context("parse server private key")?
-        .ok_or_else(|| anyhow::anyhow!("server private key missing"))?;
+    let cert =
+        CertificateDer::from_pem_slice(&identity.cert).context("parse server certificate")?;
+    let key = PrivateKeyDer::from_pem_slice(&identity.key).context("parse server private key")?;
     let config = ServerConfig::builder()
         .with_client_cert_verifier(verifier)
-        .with_single_cert(certs, key)
+        .with_single_cert(vec![cert], key)
         .context("build mTLS server config")?;
     Ok(Arc::new(config))
 }
