@@ -6,7 +6,7 @@
 - [x] Scan tracked content and history for tokens, private keys and known secrets.
 - [x] Add `CONTRIBUTING.md`, `SECURITY.md` and `CHANGELOG.md`.
 - [x] Add bug/feature issue templates.
-- [ ] Make the repository public and set description, homepage and topics.
+- [x] Make the repository public and set description, homepage and topics.
 
 ## 2. Bilingual README
 
@@ -26,7 +26,7 @@
 
 - [x] Add a strict MkDocs build check to the main CI workflow.
 - [x] Add a pinned GitHub Pages workflow.
-- [ ] Enable GitHub Pages and verify the deployed site.
+- [x] Enable GitHub Pages and verify the deployed RU/EN site.
 
 ## 5. Verification
 
@@ -34,5 +34,5 @@
 - [x] Rust fmt, check, 21 tests, clippy, audit and cargo-deny.
 - [x] Secret scan of tracked files.
 - [x] Visual check of the standard home page, documentation page, code block and flat mesh diagram.
-- [ ] Confirm repository metadata and public visibility.
-- [ ] Push all changes to `main` and report the site URL.
+- [x] Confirm repository metadata and public visibility.
+- [x] Push all changes to `main` and report the site URL.
