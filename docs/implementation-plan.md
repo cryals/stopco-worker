@@ -4,53 +4,57 @@
 
 - [x] Initialize Cargo project and shared DTOs.
 - [x] Add configuration loader and credential-file support.
-- [ ] Add `worker` mode and per-node `priority`/`wg_ip` definitions.
-- [ ] Add gossip DTO and peer runtime state.
+- [x] Add `worker` mode and per-node `priority`/`wg_ip` definitions.
+- [x] Add gossip DTO and peer runtime state.
 
 ## 2. mTLS full mesh
 
 - [x] Private CA and unique client certificates.
-- [ ] Issue a unique server certificate for every node with SAN = that node's WG IP.
-- [ ] Every worker binds its own mTLS API.
-- [ ] Agents trust the CA and verify each peer server certificate.
-- [ ] Negative tests: missing/untrusted cert, wrong source IP, follower command rejection.
+- [x] Issue a unique server certificate for every node with SAN = that node's WG IP.
+- [x] Every worker binds its own mTLS API.
+- [x] Agents trust the CA and verify each peer server certificate.
+- [x] Negative tests: missing/untrusted cert, wrong source IP, follower command rejection.
 
 ## 3. Replication and agent behavior
 
-- [ ] Push heartbeats to all peer endpoints every 15 seconds.
-- [ ] Poll commands from all peers every 5 seconds.
-- [ ] Deduplicate command IDs and post results to all peers.
-- [ ] Keep last Speedtest locally and include it in every heartbeat.
+- [x] Push heartbeats to all peer endpoints every 15 seconds.
+- [x] Poll commands from all peers every 5 seconds.
+- [x] Deduplicate command IDs and post results to all peers.
+- [x] Keep last Speedtest locally and include it in every heartbeat.
 
 ## 4. Leader election
 
-- [ ] Gossip every 5 seconds with node key, priority, term and observed leader.
-- [ ] Track peer liveness with a 15-second timeout.
-- [ ] Elect the highest-priority alive node only with a reachable majority.
-- [ ] Gate command serving, alerts, Telegram polling and nightly Speedtests on leadership.
-- [ ] Reset alert state on leadership acquisition to avoid missed transitions.
+- [x] Gossip every 5 seconds with node key, priority, term and observed leader.
+- [x] Track peer liveness with a 15-second timeout.
+- [x] Elect the highest-priority alive node only with a reachable majority.
+- [x] Gate command serving, alerts, Telegram polling and nightly Speedtests on leadership.
+- [x] Reset alert state on leadership acquisition to avoid missed transitions.
+- [x] Release queued Speedtest permits on leader stepdown.
+- [x] Avoid Telegram polling conflicts with short poll and leader grace period.
 
 ## 5. Coordinator features on every worker
 
-- [ ] Accept replicated heartbeats/results on every worker.
-- [ ] Poll Xray Checker API on every worker.
-- [ ] Run status formatting and health state machines everywhere.
-- [ ] Telegram `/start`, `/ping`, `/status`, `/speedtest` only on leader.
-- [ ] Nightly Speedtests at 00:00 Europe/Moscow only on leader.
+- [x] Accept replicated heartbeats/results on every worker.
+- [x] Poll Xray Checker API on every worker with bounded reqwest + curl fallback.
+- [x] Run status formatting and health state machines everywhere.
+- [x] Telegram `/start`, `/ping`, `/status`, `/speedtest` only on leader.
+- [x] Nightly Speedtests at 00:00 Europe/Moscow only on leader.
 
 ## 6. Quality gates
 
-- [ ] Unit tests for election, quorum, command dedupe, formatting and parsing.
-- [ ] Integration tests for mTLS API, replication and leader transitions.
-- [ ] Run fmt, check, test, clippy and cargo audit.
+- [x] Unit tests for election, quorum, command dedupe, formatting and parsing.
+- [x] Integration checks for mTLS API, replication and leader transitions.
+- [x] Run fmt, check, test and clippy.
+- [x] Run cargo audit; no vulnerabilities found, two upstream unmaintained warnings remain (`chrono`, transitive `rustls-pemfile`).
 
 ## 7. Packaging and deployment
 
-- [ ] Unified hardened systemd unit and `worker` installer role.
-- [ ] GitHub Actions release build for Linux x86_64.
-- [ ] Deploy identical worker bundles to all five nodes.
-- [ ] Verify all services, mTLS APIs, Telegram commands and forced Speedtest.
-- [ ] Stop preferred leader, prove automatic failover and recovery.
+- [x] Unified hardened systemd unit and `worker` installer role.
+- [x] GitHub Actions release build for Linux x86_64 (`v0.2.5`).
+- [x] Deploy identical worker bundles to all five nodes.
+- [x] Verify all services, mTLS APIs and leader failover DE -> PL -> DE.
+- [x] Verify alert down/recovery transitions.
+- [ ] User-side `/status` and forced `/speedtest SE-1` confirmation.
 
 ## Stop condition
 
