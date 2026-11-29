@@ -36,7 +36,8 @@ Status: code remediation complete; release and five-node verification pending.
 - [x] `cargo fmt`, `check`, `test` (23 tests), `clippy -D warnings`.
 - [x] `cargo audit --deny warnings`: no vulnerabilities or unmaintained warnings.
 - [x] `cargo deny check advisories sources bans licenses`: policy passes; duplicate-version warnings remain for transitive `base64`, `syn` and Windows-only `windows-sys`.
-- [ ] Negative live mTLS tests: missing/untrusted/wrong-node certificate.
-- [ ] Live failover and leader-fencing tests.
-- [ ] Deploy identical signed release to all five nodes.
-- [ ] Confirm services, mTLS, Telegram commands, alerts and Speedtest.
+- [x] Negative live mTLS tests: missing/untrusted/wrong-node certificate.
+- [x] Live failover and leader-fencing tests: DE -> PL -> SE -> PL -> DE.
+- [x] Deploy identical signed `v0.3.6` release to all five nodes.
+- [x] Confirm services, 25/25 mTLS paths, Telegram alerts and direct SE-1 Speedtest.
+- [ ] Re-confirm forced Telegram `/speedtest SE-1` from an authorized user client.

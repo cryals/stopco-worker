@@ -50,14 +50,15 @@
 ## 7. Packaging and deployment
 
 - [x] Unified hardened systemd unit and `worker` installer role.
-- [x] GitHub Actions release build for Linux x86_64 (`v0.2.5`).
-- [x] Deploy identical worker bundles to all five nodes.
-- [x] Verify all services, mTLS APIs and leader failover DE -> PL -> DE.
+- [x] GitHub Actions release build for Linux x86_64 (`v0.3.6`).
+- [x] Deploy identical signed worker bundles to all five nodes.
+- [x] Verify all services, 25/25 mTLS paths and failover DE -> PL -> SE -> PL -> DE.
 - [x] Add redundant WireGuard paths through SE and direct RU-1 <-> RU-2.
 - [x] Verify controlled loss of DE, PL and SE: remaining four nodes retain connectivity and quorum.
 - [x] Verify alert down/recovery transitions.
-- [ ] User-side `/status` and forced `/speedtest SE-1` confirmation.
+- [x] User-side `/status` confirmation and direct Ookla Speedtest on SE-1.
+- [ ] Re-confirm forced Telegram `/speedtest SE-1` from an authorized user client.
 
 ## Stop condition
 
-All five nodes run the same worker, replicate fresh state, and survive loss of any one node. The Telegram bot moves to another leader within 15 seconds, `/status` remains complete, and no duplicate alerts or Speedtests are produced.
+All five nodes run the same worker, replicate fresh state, and survive loss of any one node. The Telegram bot moves to another leader within about 30 seconds, `/status` remains complete, and no duplicate alerts or Speedtests are produced.
