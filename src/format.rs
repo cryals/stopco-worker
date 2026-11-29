@@ -143,7 +143,7 @@ mod tests {
         NodeDefinition {
             name: "SPB-1".to_string(),
             key: "RU-1".to_string(),
-            ip: "139.100.232.95".to_string(),
+            ip: "203.0.113.11".to_string(),
             wg_ip: "10.8.0.6".to_string(),
             client_cert_sha256: "11".repeat(32),
             priority: 40,

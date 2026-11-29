@@ -20,23 +20,18 @@ The root README is the entry point. The MkDocs site is the detailed reference. B
 
 ## Visual direction
 
-The subject is a five-node telemetry mesh. The visual language is an instrument panel rather than a generic SaaS landing page.
+Use the stock MkDocs Material theme and components. The site is documentation, not a marketing page.
 
-- Ink: `#0B1220`.
-- Paper: `F8FAFC`.
-- Signal cyan: `#22D3EE`, used for mesh links and active navigation.
-- Leader amber: `#F59E0B`, used only for the elected leader and primary actions.
-- Muted slate: `#64748B`, used for metadata and secondary text.
-- Body font: Golos Text, with Cyrillic support.
-- Utility font: IBM Plex Mono for commands, endpoints, terms and labels.
-- Signature asset: a five-node SVG mesh with one amber leader, cyan mTLS links and a restrained pulse mark.
-
-The MkDocs Material theme supports light and dark palettes, navigation tabs, search, code copy and visible keyboard focus. Motion is limited to a short hero pulse and respects `prefers-reduced-motion`.
+- Standard Material typography, colors, navigation, search and code blocks.
+- Light and dark palettes with the default Material indigo primary color.
+- No custom CSS, hero layout, cards, shadows, animation or two-column composition.
+- One flat SVG mesh diagram in Material indigo and neutral colors.
+- The diagram uses simple rectangles and lines, with no gradients, glow or decorative effects.
 
 ## Documentation stack
 
 - MkDocs with Material for MkDocs.
-- Custom CSS and SVG assets stored in the repository.
+- Standard theme configuration and one flat SVG diagram stored in the repository.
 - GitHub Pages deployment from `main` through a pinned GitHub Actions workflow.
 - Strict MkDocs build in CI.
 - No external analytics, trackers or comment system.

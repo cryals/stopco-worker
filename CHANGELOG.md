@@ -1,0 +1,64 @@
+# Changelog
+
+Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
+
+## [0.3.2] - 2026-11-30
+
+### Added
+
+- Bilingual RU/EN MkDocs Material documentation.
+- GitHub Pages workflow and public repository metadata.
+- Dependabot updates for Rust dependencies and GitHub Actions.
+- Regression test for the internal API peer burst limit.
+
+### Changed
+
+- Internal API rate control now uses a bounded sliding window of 8 requests per second per node.
+- `sha2`, `toml` and `tower-http` updated.
+- `actions/checkout`, `Swatinem/rust-cache` and `softprops/action-gh-release` updated and pinned by commit SHA.
+- Public examples use documentation IP ranges and placeholder chat IDs.
+
+### Security
+
+- Durable election state uses file and directory fsync.
+- Speedtest quota is persisted and replicated across failover.
+- Speedtest errors are bounded by UTF-8 bytes.
+- Quota state rolls back when persistence fails.
+
+## [0.3.1] - 2026-11-29
+
+### Fixed
+
+- Legitimate heartbeat, gossip and command bursts no longer collide with a 50 ms rate limit.
+- Election heartbeats refresh the leader lease timestamp.
+- Indirect gossip cannot extend a stale leader lease.
+- Telegram queue overflow applies backoff.
+- Speedtest results retry until leader acknowledgement.
+
+## [0.3.0] - 2026-11-29
+
+### Added
+
+- Majority voting, durable terms and leader leases.
+- Certificate-fingerprint plus WireGuard source-IP authorization.
+- Authorized Speedtest chats and persistent daily quotas.
+- Bounded Telegram queue, API concurrency limits and outbound body caps.
+- Ed25519 release signing and installer verification.
+- Unprivileged systemd units without Docker socket access.
+- `deny.toml`, Dependabot and supply-chain CI gates.
+
+### Changed
+
+- Replaced `chrono` with `time`.
+- Removed `axum-server` and transitive `rustls-pemfile`.
+- Replaced Docker health checks with process, systemd and TCP probes.
+
+## [0.2.5] - 2026-11-29
+
+### Added
+
+- Unified worker mode on RU-1, RU-2, PL-1, DE-1 and SE-1.
+- mTLS full mesh, redundant WireGuard paths and leader failover.
+- Telegram status, alerts and nightly Speedtests.
+
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.2...HEAD

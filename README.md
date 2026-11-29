@@ -1,109 +1,108 @@
 # Stopco Worker
 
-Low-resource Rust worker for Stopco node, tunnel and proxy health. One binary runs the unified `worker` mode on all five nodes:
+**Распределённый мониторинг нод, туннелей и прокси на Rust.**
 
-- RU-1, RU-2, PL-1, DE-1 and SE-1 collect metrics, proxy health and replicate state over a private mTLS full mesh;
-- a majority-vote leader election uses monotonic terms and command fencing;
-- WireGuard has redundant paths: RU-1/RU-2 connect to PL, SE and each other; PL and SE are directly connected; DE connects to PL and SE; listen ports are fixed (PL/DE 1984, RU-1 52918, RU-2 2860, SE 44906);
-- only the leader runs Telegram alerts, the public bot and nightly Speedtests;
-- if the leader disappears, another worker takes over automatically within about 15 seconds.
+Пять независимых worker-нод, mTLS full mesh, выбор лидера большинством голосов и автоматический failover. Один бинарник работает на каждой ноде и не требует Docker socket.
 
-Legacy `agent` and `coordinator` modes remain available for compatibility.
+[![CI](https://img.shields.io/github/actions/workflow/status/cryals/stopco-worker/build.yml?branch=main&style=flat-square)](https://github.com/cryals/stopco-worker/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/cryals/stopco-worker?style=flat-square)](https://github.com/cryals/stopco-worker/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/cryals/stopco-worker/total?style=flat-square)](https://github.com/cryals/stopco-worker/releases)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-orange?style=flat-square)](https://www.rust-lang.org/)
+[![Docs](https://img.shields.io/badge/docs-MkDocs-blue?style=flat-square)](https://cryals.github.io/stopco-worker/ru/)
 
-## Commands
+**Русский** · [English](README.en.md) · [Документация](https://cryals.github.io/stopco-worker/ru/) · [Releases](https://github.com/cryals/stopco-worker/releases)
 
-- `/start` — welcome and command list
-- `/ping` — `🏓 Pong!`
-- `/status` — CPU/RAM/disk, tunnels, Remnanode, front proxy and last Speedtest for every node
-- `/speedtest` — list nodes
-- `/speedtest SPB-1` or `/speedtest 139.100.232.95` — forced Ookla Speedtest
+## Возможности
 
-Nightly Speedtests run at 00:00 Europe/Moscow, sequentially.
+| Mesh | Identity | Abuse control | Delivery |
+| --- | --- | --- | --- |
+| Majority vote, durable terms, leader lease и preemption | WireGuard IP + SHA-256 fingerprint клиентского сертификата | Authorized Speedtest chats, persistent quota, bounded queue | Ed25519-подписи бинарника и tarball, проверка installer |
+| Heartbeat, gossip, commands и results на каждой ноде | Приватный CA и уникальные сертификаты нод | Body caps, timeouts, connection и peer rate limits | Pinned Actions, `cargo audit`, `cargo deny`, private repo secrets |
+| Резервные WireGuard-пути и failover после потери лидера | Term fencing отклоняет stale команды | Unprivileged systemd user без Docker socket | Воспроизводимая Linux x86_64 release-сборка |
 
-## Security model
+## Быстрый старт
 
-Internal traffic uses mutual TLS:
-
-- private offline CA;
-- unique client certificate/private key per node;
-- each worker has its own server certificate pinned through the private CA and SAN equal to its WireGuard IP;
-- each worker binds requests to both the node's WireGuard source IP and the SHA-256 fingerprint of its client certificate;
-- WireGuard remains the outer network boundary;
-- Telegram token and private keys are injected through systemd credentials, never stored in Git.
-
-The bot is public by design for `/start`, `/ping` and `/status`. Forced Speedtests require an authorized chat, have per-chat/global quotas that persist across restart and failover, and are serialized. Telegram work uses a bounded queue, and outbound response bodies are capped.
-
-## Build
+Требования: Rust 1.88+, Linux x86_64 для release, Git, systemd и OpenSSL 3.
 
 ```bash
+git clone https://github.com/cryals/stopco-worker.git
+cd stopco-worker
+
 cargo fmt --all -- --check
-cargo check --all-targets
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+cargo check --all-targets --locked
+cargo test --all-targets --locked
+cargo clippy --all-targets --locked -- -D warnings
 cargo audit --deny warnings
 cargo deny check advisories sources bans licenses
 cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
-GitHub Actions builds and signs release artifacts for tags `v*`. CI pins actions by commit SHA, limits token permissions and runs dependency audits.
+Готовый файл: `target/x86_64-unknown-linux-gnu/release/stopco-worker`.
 
-## PKI
+## Установка
 
-Generate a new PKI offline:
-
-```bash
-./deploy/generate-pki.sh /secure/path/stopco-pki
-```
-
-Keep `ca.key` offline. Deploy:
-
-- every worker: `ca.pem`, its own `server-cert.pem`/`server-key.pem`, its own `client-cert.pem`/`client-key.pem`, and `telegram-token` for leader failover.
-
-Certificates last 825 days; the CA lasts 3650 days.
-
-## Install
-
-Prerequisites: Linux x86_64, systemd, OpenSSL 3, `/usr/local/bin/speedtest` (official Ookla CLI). Docker access is not required.
-
-Unified worker (recommended):
+1. Создайте PKI офлайн: `./deploy/generate-pki.sh /secure/path/stopco-pki`.
+2. Заполните `config.toml` на основе `deploy/config.example.toml`.
+3. Укажите WireGuard IP и SHA-256 fingerprint DER client certificate каждой ноды.
+4. Скачайте подписанный release-бинарник и `.sig`.
+5. Проверьте подпись публичным ключом:
 
 ```bash
-sudo ./deploy/install.sh worker ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
+openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub \
+  -rawin -in stopco-worker -sigfile stopco-worker.sig
 ```
 
-Legacy modes remain available with `agent` or `coordinator` as the first argument.
-
-The credentials directory must contain the files listed above. The installer verifies the binary signature, creates an unprivileged `stopco-worker` user, sets `0600` permissions, validates the unit and starts `stopco-worker.service` without Docker socket access.
-
-## Configuration
-
-See `deploy/config.example.toml`. Important fields:
-
-- `mode`: `worker` (recommended), `agent` or `coordinator`;
-- `node_name`: local node key, for example `DE-1`;
-- `coordinator_url`: retained for legacy mode compatibility;
-- `listen_addr`: local WireGuard bind address, for example `10.8.0.1:8787`;
-- `nodes[].wg_ip`: expected source IP for mTLS authorization and peer endpoint;
-- `nodes[].client_cert_sha256`: SHA-256 fingerprint of that node's DER client certificate (`openssl x509 -in client-cert.pem -outform DER | sha256sum`);
-- `nodes[].priority`: lower value means preferred leader;
-- `nodes[].tunnels[].proxy_contains`: substring used to map Xray Checker proxy names;
-- `services`: process name, systemd unit or TCP target checks;
-- `authorized_chat_ids`: chats allowed to force Speedtests;
-- `speedtest_daily_limit`: global forced-Speedtest quota per Moscow day;
-- `alert_chat_id`: Telegram chat for transition alerts.
-
-## Operations
+6. Установите worker:
 
 ```bash
-systemctl status stopco-worker
-journalctl -u stopco-worker -f
-curl --cacert ca.pem --cert client-cert.pem --key client-key.pem \
-  https://10.8.0.1:8787/health
+sudo ./deploy/install.sh worker \
+  ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
 ```
 
-The `/health` endpoint also requires mTLS. Requests without a trusted client certificate are rejected during the TLS handshake.
+Installer создаёт пользователя `stopco-worker`, выставляет права `0600`, проверяет systemd unit и перезапускает сервис. Docker не нужен.
 
-## Design and plan
+## Telegram
 
-- `docs/superpowers/specs/2026-11-29-stopco-worker-design.md`
-- `docs/implementation-plan.md`
+| Команда | Описание |
+| --- | --- |
+| `/start` | Список команд |
+| `/ping` | Проверка бота |
+| `/status` | CPU, RAM, disk, tunnels, services и последний Speedtest |
+| `/speedtest` | Список нод, доступно разрешённым чатам |
+| `/speedtest <node>` | Принудительный Ookla Speedtest |
+
+Ночные Speedtests выполняются последовательно в 00:00 Europe/Moscow.
+
+## Безопасность
+
+- Internal API слушает только WireGuard address.
+- mTLS проверяет CA, source IP и fingerprint конкретной ноды.
+- Election term и vote сохраняются на диск с fsync.
+- Telegram token и private keys загружаются через systemd credentials.
+- Forced Speedtest имеет cooldown, persistent daily quota и bounded queue.
+- Release binary и tarball подписаны Ed25519.
+- CI использует least-privilege tokens и pinned Actions.
+
+Приватный CA key, production config, токены и operational bundles не хранятся в этом репозитории. О найденной уязвимости сообщайте по [SECURITY.md](SECURITY.md).
+
+## Документация
+
+| Раздел | Ссылка |
+| --- | --- |
+| Архитектура и выбор лидера | [Architecture](https://cryals.github.io/stopco-worker/ru/architecture/) |
+| Сборка и первый запуск | [Quick start](https://cryals.github.io/stopco-worker/ru/quick-start/) |
+| Конфигурация и PKI | [Configuration](https://cryals.github.io/stopco-worker/ru/configuration/) |
+| Systemd, rollout и откат | [Deployment](https://cryals.github.io/stopco-worker/ru/deployment/) |
+| Модель угроз и supply chain | [Security](https://cryals.github.io/stopco-worker/ru/security/) |
+| Telegram, логи и failover | [Operations](https://cryals.github.io/stopco-worker/ru/operations/) |
+| mTLS endpoints | [Internal API](https://cryals.github.io/stopco-worker/ru/api/) |
+| Локальная разработка и релизы | [Contributing](https://cryals.github.io/stopco-worker/ru/contributing/) |
+
+## Стек
+
+Rust · Tokio · Axum · Hyper · rustls · WireGuard · systemd · Telegram Bot API · MkDocs Material
+
+## Лицензия
+
+[MIT](LICENSE) · Copyright © 2026 cryals

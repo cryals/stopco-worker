@@ -1,0 +1,93 @@
+site_name: Stopco Worker
+site_url: https://cryals.github.io/stopco-worker/
+repo_url: https://github.com/cryals/stopco-worker
+repo_name: cryals/stopco-worker
+edit_uri: edit/main/site-docs/
+docs_dir: site-docs
+site_dir: site
+strict: true
+theme:
+  name: material
+  language: ru
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Светлая тема
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Тёмная тема
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+    - toc.integrate
+plugins:
+  - search:
+      lang: [ru, en]
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+          normalize: NFC
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+extra:
+  generator: false
+  alternate:
+    - name: Русский
+      link: /stopco-worker/ru/
+      lang: ru
+    - name: English
+      link: /stopco-worker/en/
+      lang: en
+nav:
+  - Русский:
+      - Главная: ru/index.md
+      - Архитектура: ru/architecture.md
+      - Сборка и быстрый старт: ru/quick-start.md
+      - Конфигурация: ru/configuration.md
+      - Развёртывание: ru/deployment.md
+      - Безопасность: ru/security.md
+      - Эксплуатация: ru/operations.md
+      - Внутренний API: ru/api.md
+      - Разработка и релизы: ru/contributing.md
+  - English:
+      - Home: en/index.md
+      - Architecture: en/architecture.md
+      - Build and quick start: en/quick-start.md
+      - Configuration: en/configuration.md
+      - Deployment: en/deployment.md
+      - Security: en/security.md
+      - Operations: en/operations.md
+      - Internal API: en/api.md
+      - Development and releases: en/contributing.md

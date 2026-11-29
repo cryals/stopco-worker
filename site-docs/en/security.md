@@ -1,0 +1,77 @@
+# Security
+
+Worker is designed for a network of trusted peers within WireGuard. The public Telegram bot is a separate surface and does not provide access to the internal API.
+
+## Threat model
+
+| Asset | Risk source | Control |
+| --- | --- | --- |
+| Internal API | Peer without a private key | mTLS, WireGuard, source IP, and fingerprint |
+| Gossip and votes | Compromised node | Unique certificate, term, and durable vote |
+| Commands/results | Stale or unsolicited data | Term fencing and active command check |
+| Telegram token | Local root compromise | systemd credentials, `0600`, and no Git storage |
+| Speedtest | Public user | Authorized chats, cooldown, quota, and bounded queue |
+| Outbound API | Compromised endpoint | HTTPS, no redirects, body cap, and timeout |
+| Release | Binary substitution | Ed25519 signature and installer verification |
+| Host | RCE inside Worker | Unprivileged user, systemd sandbox, and no Docker socket |
+
+## mTLS identity
+
+The server validates the client certificate chain through the private CA. The handler then requires both:
+
+1. the WireGuard source IP to match `nodes[].wg_ip`;
+2. the leaf certificate's SHA-256 fingerprint to match `nodes[].client_cert_sha256`.
+
+A CA-valid certificate alone is not enough to impersonate another node.
+
+## Election safety
+
+- The term is stored on disk and synced together with the parent directory.
+- A node casts one vote per term.
+- The leader lease is refreshed only by a direct leader heartbeat.
+- Indirect gossip includes the timestamp of the last direct heartbeat and does not refresh the lease.
+- Commands and results include the term.
+- The local agent rejects commands from another or an outdated term.
+
+## Telegram
+
+`/start`, `/ping`, and `/status` are public. Forced `/speedtest` requires membership in `authorized_chat_ids`.
+
+Abuse controls:
+
+- per-chat cooldown of 60 seconds;
+- global daily quota;
+- one concurrent Speedtest;
+- quota persisted in election state and replicated through gossip;
+- Telegram queue limited to 64 messages and 8 concurrent tasks;
+- polling backs off without advancing the offset when the queue is full.
+
+## Secrets
+
+The repository may contain:
+
+- the public CA certificate;
+- public node certificates;
+- the release verification public key;
+- sanitized examples.
+
+The following must remain outside the repository:
+
+- the CA private key;
+- client/server private keys;
+- the Telegram token;
+- production config and deployment bundles;
+- operational logs containing private addresses.
+
+## Supply chain
+
+- GitHub Actions are pinned by commit SHA.
+- The test job has only `contents: read`.
+- Write permission is granted only to the separate release job.
+- CI runs `cargo audit` and `cargo deny`.
+- Release binaries and tarballs are signed with Ed25519.
+- The installer verifies the signature before changing the system.
+
+## Reporting a vulnerability
+
+Do not post tokens, keys, or production configs in an issue. Use the private channel described in [SECURITY.md](https://github.com/cryals/stopco-worker/blob/main/SECURITY.md) and include a minimal reproduction without secrets.

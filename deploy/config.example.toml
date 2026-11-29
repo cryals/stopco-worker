@@ -1,11 +1,11 @@
 mode = "worker"
 node_name = "DE-1"
-node_ip = "177.1.187.72"
+node_ip = "203.0.113.14"
 coordinator_url = "https://10.8.0.1:8787"
 listen_addr = "10.8.0.1:8787"
 public_api_url = "https://xray.stopco.ru/api/v1/public/proxies"
-alert_chat_id = 6470884422
-authorized_chat_ids = [6470884422]
+alert_chat_id = 123456789
+authorized_chat_ids = [123456789]
 speedtest_daily_limit = 20
 state_dir = "/var/lib/stopco-worker"
 heartbeat_interval_secs = 15
@@ -14,7 +14,7 @@ stale_after_secs = 45
 [[nodes]]
 name = "SPB-1"
 key = "RU-1"
-ip = "139.100.232.95"
+ip = "203.0.113.11"
 wg_ip = "10.8.0.6"
 client_cert_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
 priority = 40
@@ -30,7 +30,7 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 [[nodes]]
 name = "SPB-2"
 key = "RU-2"
-ip = "139.100.235.205"
+ip = "203.0.113.12"
 wg_ip = "10.8.0.5"
 client_cert_sha256 = "2222222222222222222222222222222222222222222222222222222222222222"
 priority = 50
@@ -46,7 +46,7 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 [[nodes]]
 name = "PL-1"
 key = "PL-1"
-ip = "222.167.245.219"
+ip = "203.0.113.13"
 wg_ip = "10.8.0.3"
 client_cert_sha256 = "3333333333333333333333333333333333333333333333333333333333333333"
 priority = 20
@@ -61,7 +61,7 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 [[nodes]]
 name = "DE-1"
 key = "DE-1"
-ip = "177.1.187.72"
+ip = "203.0.113.14"
 wg_ip = "10.8.0.1"
 client_cert_sha256 = "4444444444444444444444444444444444444444444444444444444444444444"
 priority = 10
@@ -76,7 +76,7 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 [[nodes]]
 name = "SE-1"
 key = "SE-1"
-ip = "48.102.139.46"
+ip = "203.0.113.15"
 wg_ip = "10.8.0.7"
 client_cert_sha256 = "5555555555555555555555555555555555555555555555555555555555555555"
 priority = 30

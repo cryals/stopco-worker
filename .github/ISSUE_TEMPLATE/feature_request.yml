@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose a focused Worker improvement
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "Describe the operator or developer problem before the proposed solution."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is currently difficult or impossible?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Concrete input, conditions and output
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Area
+      options:
+        - Mesh and election
+        - mTLS and API
+        - Telegram
+        - Speedtest
+        - Metrics and services
+        - Deployment and systemd
+        - Documentation
+        - CI and releases
+    validations:
+      required: true

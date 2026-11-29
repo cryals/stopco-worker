@@ -41,7 +41,7 @@ A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. Every n
 ```json
 {
   "node": "RU-1",
-  "ip": "139.100.232.95",
+  "ip": "203.0.113.11",
   "timestamp": 1795962000,
   "cpu_percent": 12.4,
   "ram_used_bytes": 536870912,
@@ -99,7 +99,7 @@ Proxy names are mapped in configuration:
 Status format:
 
 ```text
-╭ 🇷🇺﹒SPB-1﹒139.100.232.95
+╭ 🇷🇺﹒SPB-1﹒203.0.113.11
  | CPU: 12%﹒RAM: 0.5/2GB﹒DISK: 1.12/5GB
  | TUNNELS: PL-1 ✅﹒DE-1 ✅﹒SE-1 ❌
  | REMNANODE: alive ✅
