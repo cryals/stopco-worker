@@ -65,7 +65,7 @@ fn parse(bytes: &[u8]) -> Result<SpeedtestResult> {
             raw.result
                 .as_ref()
                 .and_then(|result| result.id.clone())
-                .map(|id| format!("https://www.speedtest.net/result/d/{id}"))
+                .map(|id| format!("https://www.speedtest.net/result/c/{id}"))
         })
         .context("speedtest result URL missing")?;
     Ok(SpeedtestResult {
