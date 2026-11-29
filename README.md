@@ -25,7 +25,7 @@ Internal traffic uses mutual TLS:
 
 - private offline CA;
 - unique client certificate/private key per node;
-- coordinator server certificate pinned through the private CA and SAN `10.8.0.1`;
+- each worker has its own server certificate pinned through the private CA and SAN equal to its WireGuard IP;
 - each worker binds requests to the node's WireGuard source IP;
 - WireGuard remains the outer network boundary;
 - Telegram token and private keys are injected through systemd credentials, never stored in Git.
@@ -54,8 +54,7 @@ Generate a new PKI offline:
 
 Keep `ca.key` offline. Deploy:
 
-- coordinator: `ca.pem`, `server-cert.pem`, `server-key.pem`, DE-1 client certificate/key, Telegram token;
-- each agent: `ca.pem` and that node's client certificate/key.
+- every worker: `ca.pem`, its own `server-cert.pem`/`server-key.pem`, its own `client-cert.pem`/`client-key.pem`, and `telegram-token` for leader failover.
 
 Certificates last 825 days; the CA lasts 3650 days.
 
@@ -77,10 +76,10 @@ The credentials directory must contain the files listed above. The installer set
 
 See `deploy/config.example.toml`. Important fields:
 
-- `mode`: `agent` or `coordinator`;
+- `mode`: `worker` (recommended), `agent` or `coordinator`;
 - `node_name`: local node key, for example `DE-1`;
-- `coordinator_url`: `https://10.8.0.1:8787`;
-- `listen_addr`: coordinator WireGuard bind address;
+- `coordinator_url`: retained for legacy mode compatibility;
+- `listen_addr`: local WireGuard bind address, for example `10.8.0.1:8787`;
 - `nodes[].wg_ip`: expected source IP for mTLS authorization and peer endpoint;
 - `nodes[].priority`: lower value means preferred leader;
 - `nodes[].tunnels[].proxy_contains`: substring used to map Xray Checker proxy names;
