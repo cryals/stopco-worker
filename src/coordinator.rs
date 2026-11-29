@@ -926,6 +926,7 @@ async fn ingest(
         return error_response(StatusCode::FORBIDDEN, "node identity mismatch");
     }
     let mut inner = shared.inner.write().await;
+    touch_peer(&mut inner, &heartbeat.node, &shared.config);
     let runtime = inner.nodes.entry(heartbeat.node.clone()).or_default();
     runtime.heartbeat = Some(heartbeat);
     runtime.last_seen = Some(Instant::now());
@@ -940,10 +941,11 @@ async fn next_command(
     if !authorized_node(&shared, &addr, &node) {
         return error_response(StatusCode::FORBIDDEN, "node identity mismatch");
     }
+    let mut inner = shared.inner.write().await;
+    touch_peer(&mut inner, &node, &shared.config);
     if !shared.is_leader.load(Ordering::Acquire) {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let mut inner = shared.inner.write().await;
     let Some(index) = inner
         .commands
         .iter()
@@ -964,6 +966,7 @@ async fn accept_result(
         return error_response(StatusCode::FORBIDDEN, "node identity mismatch");
     }
     let mut inner = shared.inner.write().await;
+    touch_peer(&mut inner, &payload.node, &shared.config);
     if inner
         .active_commands
         .get(&payload.command_id)
@@ -985,6 +988,24 @@ async fn accept_result(
         info!(node = %payload.node, command_id = %payload.command_id, success, "speedtest result accepted");
     }
     StatusCode::OK.into_response()
+}
+
+fn touch_peer(inner: &mut Inner, node: &str, config: &Config) {
+    if !config.nodes.iter().any(|definition| definition.key == node) {
+        return;
+    }
+    let now = Instant::now();
+    if let Some(peer) = inner.peers.get_mut(node) {
+        peer.last_seen = now;
+    } else {
+        inner.peers.insert(
+            node.to_string(),
+            PeerRuntime {
+                last_seen: now,
+                telegram_offset: 0,
+            },
+        );
+    }
 }
 
 fn authorized_node(shared: &Coordinator, addr: &SocketAddr, node: &str) -> bool {
