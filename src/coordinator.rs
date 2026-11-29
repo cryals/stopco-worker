@@ -256,6 +256,7 @@ impl Coordinator {
                 if inner.leader.take().is_some() {
                     info!(node = %self.config.node_name, "lost leader quorum");
                 }
+                relinquish_leadership(&mut inner);
                 inner.leader_since = None;
                 self.is_leader.store(false, Ordering::Release);
                 continue;
@@ -284,6 +285,7 @@ impl Coordinator {
                     info!(node = %self.config.node_name, leader = %candidate, "leader observed");
                 }
                 inner.leader = Some(candidate);
+                relinquish_leadership(&mut inner);
                 inner.leader_since = None;
                 self.is_leader.store(false, Ordering::Release);
             }
@@ -829,6 +831,13 @@ impl Coordinator {
                 }
             }
         }
+    }
+}
+
+fn relinquish_leadership(inner: &mut Inner) {
+    inner.commands.clear();
+    for (_, command) in inner.active_commands.drain() {
+        let _ = command.waiter.send(Err("leadership lost".to_string()));
     }
 }
 
