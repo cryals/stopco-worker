@@ -578,6 +578,17 @@ impl Coordinator {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
+            let poll_ready = self
+                .inner
+                .read()
+                .await
+                .leader_since
+                .map(|since| since.elapsed() > Duration::from_secs(6))
+                .unwrap_or(false);
+            if !poll_ready {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let offset = self.inner.read().await.telegram_offset;
             match self.telegram.get_updates(offset).await {
                 Ok(updates) => {
