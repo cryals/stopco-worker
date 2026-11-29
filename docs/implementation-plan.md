@@ -44,7 +44,7 @@
 
 - [x] Unit tests for majority voting, quorum, term/offset invariants, certificate/source binding, command/result validation, formatting and parsing.
 - [x] Integration checks for mTLS API, replication and leader transitions.
-- [x] Run fmt, check, 20 tests and clippy with warnings denied.
+- [x] Run fmt, check, 21 tests and clippy with warnings denied.
 - [x] Run cargo audit and cargo-deny; no vulnerabilities or unmaintained warnings remain.
 
 ## 7. Packaging and deployment

@@ -121,7 +121,7 @@ struct Inner {
     last_alert: HashMap<String, Instant>,
     chat_last_command: HashMap<i64, Instant>,
     chat_last_speedtest: HashMap<i64, Instant>,
-    peer_last_request: HashMap<String, Instant>,
+    peer_request_times: HashMap<String, VecDeque<Instant>>,
     speedtest_day: i64,
     speedtest_daily_count: u32,
 }
@@ -191,7 +191,7 @@ impl Coordinator {
                 last_alert: HashMap::new(),
                 chat_last_command: HashMap::new(),
                 chat_last_speedtest: HashMap::new(),
-                peer_last_request: HashMap::new(),
+                peer_request_times: HashMap::new(),
                 speedtest_day,
                 speedtest_daily_count,
             }),
@@ -1194,17 +1194,11 @@ impl Coordinator {
             return false;
         }
         let mut inner = self.inner.write().await;
-        let now = Instant::now();
-        if inner
-            .peer_last_request
-            .get(node)
-            .map(|last| now.duration_since(*last) < Duration::from_millis(50))
-            .unwrap_or(false)
-        {
-            return false;
-        }
-        inner.peer_last_request.insert(node.to_string(), now);
-        true
+        let requests = inner
+            .peer_request_times
+            .entry(node.to_string())
+            .or_default();
+        peer_request_allowed(requests, Instant::now())
     }
 }
 
@@ -1672,6 +1666,21 @@ fn touch_peer(inner: &mut Inner, node: &str, config: &Config) {
     }
 }
 
+fn peer_request_allowed(requests: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while requests
+        .front()
+        .map(|request| now.duration_since(*request) >= Duration::from_secs(1))
+        .unwrap_or(false)
+    {
+        requests.pop_front();
+    }
+    if requests.len() >= 8 {
+        return false;
+    }
+    requests.push_back(now);
+    true
+}
+
 fn node_identity_matches(
     definition: &NodeDefinition,
     addr: &SocketAddr,
@@ -1740,6 +1749,20 @@ mod tests {
     fn election_requires_majority() {
         assert!(!has_quorum(2, 5));
         assert!(has_quorum(3, 5));
+    }
+
+    #[test]
+    fn peer_rate_limit_allows_bursts_and_rejects_floods() {
+        let now = Instant::now();
+        let mut requests = VecDeque::new();
+        for _ in 0..8 {
+            assert!(peer_request_allowed(&mut requests, now));
+        }
+        assert!(!peer_request_allowed(&mut requests, now));
+        assert!(peer_request_allowed(
+            &mut requests,
+            now + Duration::from_secs(1)
+        ));
     }
 
     #[test]
