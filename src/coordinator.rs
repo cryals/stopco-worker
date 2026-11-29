@@ -583,7 +583,7 @@ impl Coordinator {
                 .read()
                 .await
                 .leader_since
-                .map(|since| since.elapsed() > Duration::from_secs(6))
+                .map(|since| since.elapsed() > Duration::from_secs(10))
                 .unwrap_or(false);
             if !poll_ready {
                 tokio::time::sleep(Duration::from_secs(1)).await;

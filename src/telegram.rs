@@ -53,7 +53,7 @@ impl TelegramClient {
             .timeout(Duration::from_secs(30))
             .query(&[
                 ("offset", offset.to_string()),
-                ("timeout", "5".to_string()),
+                ("timeout", "2".to_string()),
                 ("allowed_updates", "[\"message\"]".to_string()),
             ])
             .send()
