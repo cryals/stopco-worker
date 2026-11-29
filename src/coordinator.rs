@@ -425,11 +425,9 @@ impl Coordinator {
                             self.config.nodes.iter().find(|node| node.key == *leader)
                         })
                         .map(|node| node.priority);
-                    let preempt = preferred.map(|node| node.key.as_str())
-                        == Some(self.config.node_name.as_str())
-                        && leader_priority
-                            .map(|priority| self.config.local_node().priority < priority)
-                            .unwrap_or(false);
+                    let preempt = leader_priority
+                        .map(|priority| self.config.local_node().priority < priority)
+                        .unwrap_or(false);
                     let now_timestamp = now_timestamp();
                     let leader_lease_valid = inner.leader.is_some()
                         && leader_lease_valid(inner.leader_seen_at, now_timestamp);
@@ -438,6 +436,14 @@ impl Coordinator {
                         inner.election_started = None;
                         None
                     } else {
+                        if preempt && inner.election_eligible_at.is_none() {
+                            info!(
+                                node = %self.config.node_name,
+                                leader = %inner.leader.as_deref().unwrap_or("none"),
+                                term = inner.term,
+                                "preemption scheduled"
+                            );
+                        }
                         inner.election_eligible_at.get_or_insert(
                             now + campaign_delay(
                                 self.config.local_node().priority,

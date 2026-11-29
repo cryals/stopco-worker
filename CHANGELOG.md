@@ -2,6 +2,16 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.3.5] - 2026-11-30
+
+### Fixed
+
+- Any live node with a higher priority can now schedule leader preemption without depending on the preferred-candidate calculation.
+
+### Added
+
+- A log entry when leader preemption is scheduled.
+
 ## [0.3.4] - 2026-11-30
 
 ### Added
@@ -79,4 +89,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.5...HEAD
