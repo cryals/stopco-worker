@@ -11,6 +11,7 @@ ExecStart=/usr/local/bin/stopco-worker /etc/stopco-worker/config.toml
 Restart=on-failure
 RestartSec=5
 Environment=RUST_LOG=info
+UMask=0077
 LoadCredential=ca.pem:/etc/stopco-worker/credentials/ca.pem
 LoadCredential=client-cert.pem:/etc/stopco-worker/credentials/client-cert.pem
 LoadCredential=client-key.pem:/etc/stopco-worker/credentials/client-key.pem
