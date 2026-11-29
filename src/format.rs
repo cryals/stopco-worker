@@ -1,0 +1,178 @@
+use crate::{
+    config::NodeDefinition,
+    models::{msk_time, HealthState, Heartbeat, SpeedtestResult},
+};
+
+#[derive(Debug, Clone)]
+pub struct TunnelView {
+    pub label: String,
+    pub state: HealthState,
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeView<'a> {
+    pub definition: &'a NodeDefinition,
+    pub heartbeat: Option<&'a Heartbeat>,
+    pub stale: bool,
+    pub tunnels: Vec<TunnelView>,
+}
+
+pub fn status(nodes: &[NodeView<'_>]) -> String {
+    nodes
+        .iter()
+        .map(render_node)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn render_node(node: &NodeView<'_>) -> String {
+    let definition = node.definition;
+    let mut warnings = Vec::new();
+    let (cpu, ram, disk) = if let Some(heartbeat) = node.heartbeat {
+        (
+            format!("{:.0}%", heartbeat.cpu_percent),
+            format!(
+                "{}/{}",
+                format_gb(heartbeat.ram_used_bytes),
+                format_gb(heartbeat.ram_total_bytes)
+            ),
+            format!(
+                "{}/{}",
+                format_gb(heartbeat.disk_used_bytes),
+                format_gb(heartbeat.disk_total_bytes)
+            ),
+        )
+    } else {
+        warnings.push("worker down".to_string());
+        ("n/a".to_string(), "n/a".to_string(), "n/a".to_string())
+    };
+    if node.stale {
+        warnings.push("worker stale".to_string());
+    }
+    let tunnels = node
+        .tunnels
+        .iter()
+        .map(|tunnel| {
+            format!(
+                "{} {}",
+                tunnel.label,
+                mark(
+                    tunnel.state,
+                    &mut warnings,
+                    &format!("{} tunnel", tunnel.label)
+                )
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("﹒");
+    let (remnanode, front_proxy) = if let Some(heartbeat) = node.heartbeat {
+        (
+            service_mark(heartbeat.remnanode, "REMNANODE", &mut warnings),
+            service_mark(
+                heartbeat.front_proxy,
+                &definition.front_proxy_label,
+                &mut warnings,
+            ),
+        )
+    } else {
+        ("alive ❓".to_string(), "alive ❓".to_string())
+    };
+    let speedtest = node
+        .heartbeat
+        .and_then(|heartbeat| heartbeat.speedtest.as_ref())
+        .map(render_speedtest)
+        .unwrap_or_else(|| "never".to_string());
+    let warning = if warnings.is_empty() {
+        "✅ All checks healthy.".to_string()
+    } else {
+        format!("⚠️ {}.", warnings.join(", "))
+    };
+    format!(
+        "╭ {}﹒{}﹒{}\n | CPU: {}﹒RAM: {}﹒DISK: {}\n | TUNNELS: {}\n | REMNANODE: {}\n | {}: {}\n | SPEEDTEST {}\n╰ {}",
+        definition.flag, definition.name, definition.ip, cpu, ram, disk, tunnels, remnanode, definition.front_proxy_label, front_proxy, speedtest, warning
+    )
+}
+
+fn service_mark(alive: bool, label: &str, warnings: &mut Vec<String>) -> String {
+    if alive {
+        format!("alive {}", mark(HealthState::Up, warnings, label))
+    } else {
+        format!("dead {}", mark(HealthState::Down, warnings, label))
+    }
+}
+
+fn mark(state: HealthState, warnings: &mut Vec<String>, label: &str) -> String {
+    match state {
+        HealthState::Up => "✅".to_string(),
+        HealthState::Down => {
+            warnings.push(format!("{label} down"));
+            "❌".to_string()
+        }
+        HealthState::Unknown => {
+            warnings.push(format!("{label} unknown"));
+            "❓".to_string()
+        }
+    }
+}
+
+fn render_speedtest(result: &SpeedtestResult) -> String {
+    format!(
+        "({})﹒{}﹒↓{:.0}Mbps ↑{:.0}Mbps {}ms",
+        msk_time(result.timestamp).format("%d.%m.%y %H:%M"),
+        result.url,
+        result.download_mbps,
+        result.upload_mbps,
+        result.ping_ms
+    )
+}
+
+fn format_gb(bytes: u64) -> String {
+    format!("{:.2}GB", bytes as f64 / 1_000_000_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{NodeDefinition, NodeServices, ServiceKind, ServiceSpec};
+
+    fn definition() -> NodeDefinition {
+        NodeDefinition {
+            name: "SPB-1".to_string(),
+            key: "RU-1".to_string(),
+            ip: "139.100.232.95".to_string(),
+            wg_ip: "10.8.0.6".to_string(),
+            flag: "RU".to_string(),
+            front_proxy_label: "NGINX".to_string(),
+            tunnels: vec![],
+            services: NodeServices {
+                remnanode: ServiceSpec {
+                    kind: ServiceKind::Docker,
+                    target: "remnanode".to_string(),
+                },
+                front_proxy: ServiceSpec {
+                    kind: ServiceKind::Docker,
+                    target: "web".to_string(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn renders_status_block() {
+        let definition = definition();
+        let view = NodeView {
+            definition: &definition,
+            heartbeat: None,
+            stale: true,
+            tunnels: vec![TunnelView {
+                label: "PL-1".to_string(),
+                state: HealthState::Up,
+            }],
+        };
+        let text = status(&[view]);
+        assert!(text.contains("SPB-1"));
+        assert!(text.contains("CPU: n/a"));
+        assert!(text.contains("PL-1 ✅"));
+        assert!(text.contains("worker down"));
+    }
+}

@@ -1,0 +1,38 @@
+[Unit]
+Description=Stopco Worker
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/stopco-worker /etc/stopco-worker/config.toml
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=60
+StartLimitBurst=5
+Environment=RUST_LOG=info
+LoadCredential=ca.pem:/etc/stopco-worker/credentials/ca.pem
+LoadCredential=client-cert.pem:/etc/stopco-worker/credentials/client-cert.pem
+LoadCredential=client-key.pem:/etc/stopco-worker/credentials/client-key.pem
+StateDirectory=stopco-worker
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/stopco-worker /var/run/docker.sock
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=64
+MemoryMax=64M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

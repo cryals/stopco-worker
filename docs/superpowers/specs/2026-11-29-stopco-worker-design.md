@@ -19,9 +19,11 @@ SE-1 agent ----/                                         |-- Telegram Bot API
 ```
 
 - One binary, two modes: `agent` and `coordinator`.
-- Coordinator listens only on the DE WireGuard address (`10.8.0.1:8787`).
+- Coordinator listens only on the DE WireGuard address (`10.8.0.1:8787`) using HTTPS with mutual TLS.
+- Every agent has its own private key and CA-signed client certificate. The coordinator requires a trusted client certificate and additionally requires the connection source to match the requested node's configured WireGuard IP.
+- Agents trust only the private CA and verify the coordinator server certificate for `10.8.0.1`. The CA private key is generated offline and is never deployed to nodes or committed to Git.
 - Agents push a heartbeat every 15 seconds and poll for commands every 5 seconds.
-- WireGuard encrypts internal traffic; a shared bearer token authenticates agent endpoints.
+- WireGuard provides network isolation/encryption in depth; mTLS provides cryptographic peer identity and prevents unauthenticated API access.
 - Telegram bot uses long polling. No administrator allowlist; per-chat rate limits and a global speedtest semaphore prevent abuse.
 
 ## Data contract
@@ -111,7 +113,7 @@ Status format:
 
 - Binary: `/usr/local/bin/stopco-worker`.
 - Config: `/etc/stopco-worker/config.toml`, mode `0600`.
-- Secrets: `/etc/stopco-worker/credentials/telegram-token` and `agent-token`, mode `0600`, injected with systemd `LoadCredential=`.
+- Secrets/identity: `/etc/stopco-worker/credentials/telegram-token` (coordinator), `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem`, `ca.pem`, all mode `0600` and injected with systemd `LoadCredential=`.
 - Units: `stopco-worker.service`; coordinator mode only on DE-1.
 - Logs: journald, structured text, no tokens or full proxy configs.
 - Installer supports `coordinator` and `agent` roles and is idempotent.
@@ -119,12 +121,23 @@ Status format:
 ## Security and failure behavior
 
 - TLS verification stays enabled for Telegram and Xray Checker API requests.
-- Internal coordinator HTTP is bound to the WireGuard address only.
-- Bearer token comparison is constant-time.
+- Internal coordinator HTTPS is bound to the WireGuard address only and requires mTLS.
+- Private CA signs short-lived node certificates; CN is bound to the configured node key and source WG IP.
+- CA private key is offline; node private keys never leave their node except protected deployment credentials.
 - Request bodies are bounded; timeouts and bounded retries are applied.
 - Public bot responses expose status only, never credentials or private configuration.
 - If Telegram is unavailable, alerts are retried with bounded backoff and dropped only after the queue is full; health collection continues.
 - If a node is unreachable, its last metrics remain visible with a stale warning.
+
+## Threat model
+
+| Asset | Entry point | Attacker capability | Control | Evidence |
+|---|---|---|---|---|
+| Internal status/control API | DE `10.8.0.1:8787` | Network access to WireGuard, no node key | mTLS, private CA, source-IP binding | Requests without/invalid cert fail; cross-node identity fails |
+| Agent private key | Node credential store | Local root compromise | `0600`, systemd credentials, one key per node | Keys are distinct; revocation requires CA rotation/revocation list |
+| Coordinator identity | Agent TLS client | Rogue server on WG | Private CA + server SAN pinning | Agent rejects unknown/self-signed server cert |
+| Telegram bot token | Coordinator credential store | Local root compromise | `0600`, systemd credentials, no token in Git/logs | Secret scan and service inspection |
+| Public status | Telegram bot | Any Telegram user | Read-only data, rate limit, speedtest cooldown/semaphore | Abuse tests; no private config in output |
 
 ## Testing and delivery
 

@@ -1,0 +1,8 @@
+/target/
+*.log
+*.tmp
+.env
+config.toml
+credentials/
+*.tar.gz
+*.zip

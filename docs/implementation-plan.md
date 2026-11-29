@@ -6,6 +6,7 @@
 - [ ] Add minimal dependencies: tokio, reqwest/rustls, serde, serde_json, toml, chrono, tracing, axum, tower-http.
 - [ ] Define shared DTOs for heartbeat, command, speedtest result, proxy status and node configuration.
 - [ ] Add configuration loader with credential-file support and validation.
+- [ ] Add TLS module: offline CA, coordinator server cert/key, per-node client cert/key, mTLS client/server builders.
 
 ## 2. Agent mode
 
@@ -18,7 +19,7 @@
 
 ## 3. Coordinator mode
 
-- [ ] Bind authenticated internal API on DE WireGuard address.
+- [ ] Bind mTLS internal API on DE WireGuard address and authorize node identity by certificate plus source WG IP.
 - [ ] Accept heartbeats, track stale state and alert transitions.
 - [ ] Poll Xray Checker public proxy API every 30 seconds.
 - [ ] Map proxy names to node tunnels using configuration.
@@ -37,6 +38,7 @@
 
 - [ ] Unit tests for parsing, mapping, formatting and state transitions.
 - [ ] Mock integration tests for agent API, Telegram API and proxy API.
+- [ ] Negative mTLS tests: missing cert, untrusted cert, wrong node/source IP, expired cert.
 - [ ] Run fmt, check, test and clippy with warnings denied.
 
 ## 6. Packaging and deployment

@@ -1,0 +1,81 @@
+mode = "coordinator"
+node_name = "DE-1"
+node_ip = "177.1.187.72"
+coordinator_url = "https://10.8.0.1:8787"
+listen_addr = "10.8.0.1:8787"
+public_api_url = "https://xray.stopco.ru/api/v1/public/proxies"
+alert_chat_id = 6470884422
+state_dir = "/var/lib/stopco-worker"
+heartbeat_interval_secs = 15
+stale_after_secs = 45
+
+[[nodes]]
+name = "SPB-1"
+key = "RU-1"
+ip = "139.100.232.95"
+wg_ip = "10.8.0.6"
+flag = "🇷🇺"
+front_proxy_label = "NGINX"
+tunnels = [
+  { label = "PL-1", proxy_contains = "[SPB1-PL1]" },
+  { label = "DE-1", proxy_contains = "[SPB1-DE1]" },
+  { label = "SE-1", proxy_contains = "[SPB1-SE1]" },
+]
+services = { remnanode = { kind = "docker", target = "remnanode" }, front_proxy = { kind = "docker", target = "avpn-web-1" } }
+
+[[nodes]]
+name = "SPB-2"
+key = "RU-2"
+ip = "139.100.235.205"
+wg_ip = "10.8.0.5"
+flag = "🇷🇺"
+front_proxy_label = "NGINX"
+tunnels = [
+  { label = "PL-1", proxy_contains = "[SPB2-PL1]" },
+  { label = "DE-1", proxy_contains = "[SPB2-DE1]" },
+  { label = "SE-1", proxy_contains = "[SPB2-SE1]" },
+]
+services = { remnanode = { kind = "docker", target = "remnanode" }, front_proxy = { kind = "docker", target = "m3-site-nginx" } }
+
+[[nodes]]
+name = "PL-1"
+key = "PL-1"
+ip = "222.167.245.219"
+wg_ip = "10.8.0.3"
+flag = "🇵🇱"
+front_proxy_label = "CADDY"
+tunnels = [
+  { label = "XHTTP", proxy_contains = "Варшава [XHTTP]" },
+  { label = "HY2", proxy_contains = "Варшава [HYSTERIA2]" },
+]
+services = { remnanode = { kind = "docker", target = "remnanode" }, front_proxy = { kind = "docker", target = "pipboy-caddy" } }
+
+[[nodes]]
+name = "DE-1"
+key = "DE-1"
+ip = "177.1.187.72"
+wg_ip = "10.8.0.1"
+flag = "🇩🇪"
+front_proxy_label = "NGINX"
+tunnels = [
+  { label = "XHTTP", proxy_contains = "Франкфурт [XHTTP]" },
+  { label = "HY2", proxy_contains = "Франкфурт [HYSTERIA2]" },
+]
+services = { remnanode = { kind = "docker", target = "remnanode" }, front_proxy = { kind = "docker", target = "remnawave-nginx" } }
+
+[[nodes]]
+name = "SE-1"
+key = "SE-1"
+ip = "48.102.139.46"
+wg_ip = "10.8.0.7"
+flag = "🇸🇪"
+front_proxy_label = "CADDY"
+tunnels = [
+  { label = "XHTTP", proxy_contains = "Стокгольм [XHTTP]" },
+  { label = "HY2", proxy_contains = "Стокгольм [HYSTERIA2]" },
+]
+services = { remnanode = { kind = "docker", target = "remnanode" }, front_proxy = { kind = "docker", target = "femboy-caddy" } }
+
+[speedtest]
+binary = "/usr/local/bin/speedtest"
+nightly_msk = true
