@@ -19,6 +19,8 @@ pub struct Config {
     pub listen_addr: String,
     pub public_api_url: String,
     pub alert_chat_id: i64,
+    pub authorized_chat_ids: Vec<i64>,
+    pub speedtest_daily_limit: u32,
     pub state_dir: PathBuf,
     pub heartbeat_interval_secs: u64,
     pub stale_after_secs: u64,
@@ -32,6 +34,7 @@ pub struct NodeDefinition {
     pub key: String,
     pub ip: String,
     pub wg_ip: String,
+    pub client_cert_sha256: String,
     pub priority: u8,
     pub flag: String,
     pub front_proxy_label: String,
@@ -60,7 +63,7 @@ pub struct ServiceSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceKind {
-    Docker,
+    Process,
     Systemd,
     Tcp,
 }
@@ -84,6 +87,7 @@ impl Config {
             anyhow::bail!("at least one node definition is required");
         }
         let mut keys = std::collections::HashSet::new();
+        let mut certificates = std::collections::HashSet::new();
         for node in &self.nodes {
             if !keys.insert(node.key.clone()) {
                 anyhow::bail!("duplicate node key {}", node.key);
@@ -91,6 +95,23 @@ impl Config {
             node.wg_ip
                 .parse::<std::net::IpAddr>()
                 .with_context(|| format!("invalid wg_ip for {}", node.key))?;
+            if node.client_cert_sha256.len() != 64
+                || !node
+                    .client_cert_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                anyhow::bail!("invalid client_cert_sha256 for {}", node.key);
+            }
+            if !certificates.insert(node.client_cert_sha256.to_ascii_lowercase()) {
+                anyhow::bail!("duplicate client certificate for {}", node.key);
+            }
+        }
+        if self.authorized_chat_ids.is_empty() {
+            anyhow::bail!("at least one authorized chat is required");
+        }
+        if self.speedtest_daily_limit == 0 {
+            anyhow::bail!("speedtest_daily_limit must be positive");
         }
         if !keys.contains(&self.node_name) {
             anyhow::bail!("node_name {} is not present in nodes", self.node_name);
@@ -102,9 +123,17 @@ impl Config {
             anyhow::bail!("public_api_url must use https");
         }
         if matches!(self.mode, Mode::Coordinator | Mode::Worker) {
-            self.listen_addr
+            let listen_addr = self
+                .listen_addr
                 .parse::<std::net::SocketAddr>()
                 .with_context(|| "invalid listen_addr")?;
+            let local = self.local_node();
+            if listen_addr.ip().to_string() != local.wg_ip {
+                anyhow::bail!("listen_addr must use the local WireGuard address");
+            }
+        }
+        if self.heartbeat_interval_secs == 0 || self.stale_after_secs == 0 {
+            anyhow::bail!("heartbeat and stale intervals must be positive");
         }
         Ok(())
     }
@@ -155,5 +184,25 @@ mod tests {
         config.validate().expect("validate example config");
         assert_eq!(config.nodes.len(), 5);
         assert_eq!(config.local_node().key, "DE-1");
+    }
+
+    #[test]
+    fn rejects_public_listener() {
+        let text = include_str!("../deploy/config.example.toml").replace(
+            "listen_addr = \"10.8.0.1:8787\"",
+            "listen_addr = \"0.0.0.0:8787\"",
+        );
+        let config: Config = toml::from_str(&text).expect("parse config");
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_certificate_identity() {
+        let text = include_str!("../deploy/config.example.toml").replace(
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            "1111111111111111111111111111111111111111111111111111111111111111",
+        );
+        let config: Config = toml::from_str(&text).expect("parse config");
+        assert!(config.validate().is_err());
     }
 }

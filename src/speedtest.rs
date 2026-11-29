@@ -54,8 +54,10 @@ fn parse(bytes: &[u8]) -> Result<SpeedtestResult> {
     let timestamp = raw
         .timestamp
         .as_deref()
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.timestamp())
+        .and_then(|value| {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+        })
+        .map(|value| value.unix_timestamp())
         .unwrap_or_else(crate::models::now_timestamp);
     let url = raw
         .result
@@ -85,7 +87,9 @@ fn parse(bytes: &[u8]) -> Result<SpeedtestResult> {
 
 pub fn load_last(path: &Path) -> Option<SpeedtestResult> {
     let bytes = fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice::<SpeedtestResult>(&bytes)
+        .ok()
+        .filter(|result| result.validate().is_ok())
 }
 
 pub fn save_last(path: &Path, result: &SpeedtestResult) -> Result<()> {

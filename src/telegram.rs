@@ -1,7 +1,10 @@
 use anyhow::{Context, Result};
+use futures::StreamExt;
 use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
+
+const MAX_BODY: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct TelegramClient {
@@ -45,6 +48,29 @@ impl TelegramClient {
         Self { client, token }
     }
 
+    fn sanitize(&self, text: &str) -> String {
+        text.replace(&self.token, "[redacted-token]")
+    }
+
+    async fn json_with_limit<T: DeserializeOwned>(&self, response: reqwest::Response) -> Result<T> {
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_BODY as u64)
+        {
+            anyhow::bail!("Telegram response too large");
+        }
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.context("read Telegram response")?;
+            if bytes.len() + chunk.len() > MAX_BODY {
+                anyhow::bail!("Telegram response too large");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).context("decode Telegram response")
+    }
+
     pub async fn get_updates(&self, offset: i64) -> Result<Vec<Update>> {
         let url = format!("https://api.telegram.org/bot{}/getUpdates", self.token);
         let response = self
@@ -58,9 +84,13 @@ impl TelegramClient {
             ])
             .send()
             .await
-            .context("Telegram getUpdates")?;
-        let body: TelegramResponse<Vec<Update>> =
-            response.json().await.context("decode getUpdates")?;
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "Telegram getUpdates: {}",
+                    self.sanitize(&error.without_url().to_string())
+                )
+            })?;
+        let body: TelegramResponse<Vec<Update>> = self.json_with_limit(response).await?;
         if !body.ok {
             anyhow::bail!(
                 "Telegram getUpdates failed: {}",
@@ -71,20 +101,33 @@ impl TelegramClient {
     }
 
     pub async fn send_message(&self, chat_id: i64, text: &str) -> Result<()> {
-        let mut last_error = None;
-        for attempt in 0..3 {
-            let result = self.send_once(chat_id, text).await;
-            match result {
-                Ok(()) => return Ok(()),
-                Err(error) => {
-                    last_error = Some(error);
-                    if attempt < 2 {
-                        tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+        let mut start = 0;
+        while start < text.len() {
+            let mut end = (start + 3500).min(text.len());
+            while end > start && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let mut last_error = None;
+            for attempt in 0..3 {
+                match self.send_once(chat_id, &text[start..end]).await {
+                    Ok(()) => {
+                        last_error = None;
+                        break;
+                    }
+                    Err(error) => {
+                        last_error = Some(error);
+                        if attempt < 2 {
+                            tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+                        }
                     }
                 }
             }
+            if let Some(error) = last_error {
+                return Err(error);
+            }
+            start = end;
         }
-        Err(last_error.unwrap_or_else(|| anyhow::anyhow!("Telegram send failed")))
+        Ok(())
     }
 
     async fn send_once(&self, chat_id: i64, text: &str) -> Result<()> {
@@ -100,12 +143,16 @@ impl TelegramClient {
             .timeout(Duration::from_secs(12))
             .send()
             .await
-            .context("Telegram sendMessage")?;
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "Telegram sendMessage: {}",
+                    self.sanitize(&error.without_url().to_string())
+                )
+            })?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             anyhow::bail!("Telegram rate limited");
         }
-        let body: TelegramResponse<serde_json::Value> =
-            response.json().await.context("decode sendMessage")?;
+        let body: TelegramResponse<serde_json::Value> = self.json_with_limit(response).await?;
         if !body.ok {
             anyhow::bail!(
                 "Telegram sendMessage failed: {}",
@@ -113,5 +160,21 @@ impl TelegramClient {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_is_redacted_from_transport_errors() {
+        let client = TelegramClient::new(Client::new(), "secret-token".to_string());
+        let sanitized = client.sanitize("request to botsecret-token/getUpdates failed");
+        assert_eq!(
+            sanitized,
+            "request to bot[redacted-token]/getUpdates failed"
+        );
+        assert!(!sanitized.contains("secret-token"));
     }
 }

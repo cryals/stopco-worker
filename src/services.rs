@@ -4,26 +4,19 @@ use tokio::{net::TcpStream, process::Command, time::timeout};
 
 pub async fn check(spec: &ServiceSpec) -> bool {
     match spec.kind {
-        ServiceKind::Docker => check_docker(&spec.target).await,
+        ServiceKind::Process => check_process(&spec.target).await,
         ServiceKind::Systemd => check_systemd(&spec.target).await,
         ServiceKind::Tcp => check_tcp(&spec.target).await,
     }
 }
 
-async fn check_docker(target: &str) -> bool {
+async fn check_process(target: &str) -> bool {
     let result = timeout(
         Duration::from_secs(4),
-        Command::new("docker")
-            .args(["inspect", "--format", "{{.State.Running}}", target])
-            .output(),
+        Command::new("pgrep").args(["-x", target]).status(),
     )
     .await;
-    match result {
-        Ok(Ok(output)) if output.status.success() => {
-            String::from_utf8_lossy(&output.stdout).trim() == "true"
-        }
-        _ => false,
-    }
+    matches!(result, Ok(Ok(status)) if status.success())
 }
 
 async fn check_systemd(target: &str) -> bool {

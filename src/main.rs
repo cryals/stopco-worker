@@ -22,7 +22,7 @@ fn http_builder() -> reqwest::ClientBuilder {
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(20))
         .http1_only()
-        .redirect(reqwest::redirect::Policy::limited(3))
+        .redirect(reqwest::redirect::Policy::none())
 }
 
 #[tokio::main]
@@ -63,7 +63,7 @@ async fn main() -> Result<()> {
                 internal_client,
                 server_identity,
                 telegram,
-            ))
+            )?)
             .run()
             .await
         }

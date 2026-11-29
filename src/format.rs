@@ -118,7 +118,11 @@ fn mark(state: HealthState, warnings: &mut Vec<String>, label: &str) -> String {
 fn render_speedtest(result: &SpeedtestResult) -> String {
     format!(
         "({})﹒{}﹒↓{:.0}Mbps ↑{:.0}Mbps {}ms",
-        msk_time(result.timestamp).format("%d.%m.%y %H:%M"),
+        msk_time(result.timestamp)
+            .format(time::macros::format_description!(
+                "[day].[month].[year] [hour]:[minute]"
+            ))
+            .unwrap_or_else(|_| "invalid-time".to_string()),
         result.url,
         result.download_mbps,
         result.upload_mbps,
@@ -141,18 +145,19 @@ mod tests {
             key: "RU-1".to_string(),
             ip: "139.100.232.95".to_string(),
             wg_ip: "10.8.0.6".to_string(),
+            client_cert_sha256: "11".repeat(32),
             priority: 40,
             flag: "RU".to_string(),
             front_proxy_label: "NGINX".to_string(),
             tunnels: vec![],
             services: NodeServices {
                 remnanode: ServiceSpec {
-                    kind: ServiceKind::Docker,
-                    target: "remnanode".to_string(),
+                    kind: ServiceKind::Process,
+                    target: "rw-core".to_string(),
                 },
                 front_proxy: ServiceSpec {
-                    kind: ServiceKind::Docker,
-                    target: "web".to_string(),
+                    kind: ServiceKind::Tcp,
+                    target: "127.0.0.1:443".to_string(),
                 },
             },
         }

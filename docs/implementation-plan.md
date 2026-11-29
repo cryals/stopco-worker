@@ -42,10 +42,10 @@
 
 ## 6. Quality gates
 
-- [x] Unit tests for election, quorum, command dedupe, formatting and parsing.
+- [x] Unit tests for majority voting, quorum, term/offset invariants, certificate/source binding, command/result validation, formatting and parsing.
 - [x] Integration checks for mTLS API, replication and leader transitions.
-- [x] Run fmt, check, test and clippy.
-- [x] Run cargo audit; no vulnerabilities found, two upstream unmaintained warnings remain (`chrono`, transitive `rustls-pemfile`).
+- [x] Run fmt, check, 20 tests and clippy with warnings denied.
+- [x] Run cargo audit and cargo-deny; no vulnerabilities or unmaintained warnings remain.
 
 ## 7. Packaging and deployment
 

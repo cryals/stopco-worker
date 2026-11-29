@@ -7,34 +7,69 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
       - run: cargo fmt --all -- --check
-      - run: cargo check --all-targets
-      - run: cargo test --all-targets
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo check --all-targets --locked
+      - run: cargo test --all-targets --locked
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Install supply-chain tools
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked --root "$RUNNER_TEMP/tools"
+          cargo install cargo-deny --version 0.22.1 --locked --root "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - run: cargo audit --deny warnings
+      - run: cargo deny check advisories sources bans licenses
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target x86_64-unknown-linux-gnu
-      - run: |
-          mkdir -p dist
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Package and sign release
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p dist "$RUNNER_TEMP/signing"
           cp target/x86_64-unknown-linux-gnu/release/stopco-worker dist/
           tar -C dist -czf stopco-worker-x86_64-unknown-linux-gnu.tar.gz stopco-worker
-      - uses: softprops/action-gh-release@v2
+          printf '%s' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/signing/key.pem"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
+            -in dist/stopco-worker -out dist/stopco-worker.sig
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
+            -in stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
+            -out stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+          openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
+            -in dist/stopco-worker -sigfile dist/stopco-worker.sig
+          openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
+            -in stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
+            -sigfile stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+          shred -u "$RUNNER_TEMP/signing/key.pem"
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: stopco-worker-x86_64-unknown-linux-gnu.tar.gz
+          files: |
+            stopco-worker-x86_64-unknown-linux-gnu.tar.gz
+            stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+            dist/stopco-worker
+            dist/stopco-worker.sig
           generate_release_notes: true

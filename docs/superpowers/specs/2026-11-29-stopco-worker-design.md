@@ -26,11 +26,11 @@ A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. Every n
 - One binary, one unified `worker` mode; legacy `agent`/`coordinator` modes remain for compatibility.
 - Every worker listens on its own WireGuard address using HTTPS with mutual TLS and has a unique server/client certificate pair.
 - Every worker pushes heartbeats, gossip and command results to all peers; every worker polls commands from all peers and deduplicates command IDs.
-- Leader is the highest-priority alive node when at least a majority of workers is reachable. Heartbeat timeout is 15 seconds; election runs every 2 seconds.
+- Leader is elected by majority vote with monotonic, persisted terms. Priority controls election backoff. Direct leader heartbeats refresh a 10-second lease; stale peers expire after 15 seconds. Commands and results carry the term and agents reject stale terms.
 - Only the leader serves queued commands, sends alerts, polls Telegram and runs nightly Speedtests. Followers continue collecting and replicating state.
 - WireGuard provides network isolation/encryption in depth with redundant paths: RU-1/RU-2 peer with PL, SE and each other; PL peers directly with SE; DE peers with PL and SE. Listen ports are fixed (PL/DE 1984, RU-1 52918, RU-2 2860, SE 44906). Loss of DE, PL or SE leaves the other four nodes connected and preserves quorum.
 - mTLS provides cryptographic peer identity and source-IP binding.
-- Telegram bot uses long polling. No administrator allowlist; per-chat rate limits and a global speedtest semaphore prevent abuse.
+- Telegram bot uses long polling. Public commands are read-only; forced Speedtests require an authorized chat and use per-chat cooldowns, a global daily quota, a bounded queue and a single execution slot.
 
 ## Data contract
 
@@ -120,7 +120,7 @@ Status format:
 - Config: `/etc/stopco-worker/config.toml`, mode `0600`, `mode = "worker"` on all nodes.
 - Secrets/identity: `/etc/stopco-worker/credentials/telegram-token`, `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem`, `ca.pem`, all mode `0600` and injected with systemd `LoadCredential=`.
 - Each node has a unique server certificate whose SAN contains only that node's WireGuard IP.
-- Unit: one hardened `stopco-worker.service` on every node.
+- Unit: one hardened `stopco-worker.service` on every node, running as an unprivileged dedicated user without Docker socket access.
 - Logs: journald, structured text, no tokens or full proxy configs.
 - Installer supports `worker`, `coordinator` and `agent` roles and is idempotent.
 
@@ -128,7 +128,7 @@ Status format:
 
 - TLS verification stays enabled for Telegram and Xray Checker API requests.
 - Internal coordinator HTTPS is bound to the WireGuard address only and requires mTLS.
-- Private CA signs short-lived node certificates; CN is bound to the configured node key and source WG IP.
+- Private CA signs node certificates; each configured node is bound to a unique client-certificate SHA-256 fingerprint and source WG IP.
 - CA private key is offline; node private keys never leave their node except protected deployment credentials.
 - Request bodies are bounded; timeouts and bounded retries are applied.
 - Public bot responses expose status only, never credentials or private configuration.
@@ -139,11 +139,11 @@ Status format:
 
 | Asset | Entry point | Attacker capability | Control | Evidence |
 |---|---|---|---|---|
-| Internal status/control API | Every worker WG IP on port 8787 | Network access to WireGuard, no node key | mTLS, private CA, source-IP binding, majority leader gate | Requests without/invalid cert fail; cross-node identity fails; followers do not issue commands |
+| Internal status/control API | Every worker WG IP on port 8787 | Network access to WireGuard, no node key | mTLS, private CA, certificate fingerprint + source-IP binding, majority vote, term fencing | Requests without/invalid/wrong-node cert fail; followers do not issue commands; stale terms are rejected |
 | Agent private key | Node credential store | Local root compromise | `0600`, systemd credentials, one key per node | Keys are distinct; revocation requires CA rotation/revocation list |
 | Coordinator identity | Agent TLS client | Rogue server on WG | Private CA + server SAN pinning | Agent rejects unknown/self-signed server cert |
 | Telegram bot token | Coordinator credential store | Local root compromise | `0600`, systemd credentials, no token in Git/logs | Secret scan and service inspection |
-| Public status | Telegram bot | Any Telegram user | Read-only data, rate limit, speedtest cooldown/semaphore | Abuse tests; no private config in output |
+| Public status / forced test | Telegram bot | Any Telegram user | Read-only public commands, authorized Speedtest chats, bounded queue, cooldown/quota/semaphore | Negative authorization tests; no private config in output |
 
 ## Testing and delivery
 

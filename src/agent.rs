@@ -9,8 +9,11 @@ use futures::future::join_all;
 use reqwest::{Client, StatusCode};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 use tokio::time::interval;
 
@@ -19,11 +22,17 @@ pub struct Agent {
     config: Config,
     client: Client,
     last_speedtest_path: PathBuf,
-    last_command_id: Arc<Mutex<Option<String>>>,
+    last_command_key: Arc<Mutex<Option<(u64, String)>>>,
+    highest_term: Arc<AtomicU64>,
+    current_term: Arc<AtomicU64>,
 }
 
 impl Agent {
     pub fn new(config: Config, client: Client) -> Self {
+        Self::with_term(config, client, Arc::new(AtomicU64::new(0)))
+    }
+
+    pub fn with_term(config: Config, client: Client, current_term: Arc<AtomicU64>) -> Self {
         let last_speedtest_path = config
             .state_dir
             .join(format!("last-speedtest-{}.json", config.node_name));
@@ -31,7 +40,9 @@ impl Agent {
             config,
             client,
             last_speedtest_path,
-            last_command_id: Arc::new(Mutex::new(None)),
+            last_command_key: Arc::new(Mutex::new(None)),
+            highest_term: Arc::new(AtomicU64::new(0)),
+            current_term,
         }
     }
 
@@ -121,12 +132,24 @@ impl Agent {
             let Some(command) = self.poll_command().await else {
                 continue;
             };
+            let local_term = self.current_term.load(Ordering::Acquire);
+            if command.node != self.config.node_name
+                || command.term < self.highest_term.load(Ordering::Acquire)
+                || (local_term > 0 && command.term != local_term)
             {
-                let mut last = self.last_command_id.lock().expect("command mutex");
-                if last.as_deref() == Some(command.id.as_str()) {
+                continue;
+            }
+            if local_term == 0 {
+                self.current_term.store(command.term, Ordering::Release);
+            }
+            self.highest_term.store(command.term, Ordering::Release);
+            {
+                let mut last = self.last_command_key.lock().expect("command mutex");
+                let key = (command.term, command.id.clone());
+                if last.as_ref() == Some(&key) {
                     continue;
                 }
-                *last = Some(command.id.clone());
+                *last = Some(key);
             }
             self.execute(command).await;
         }
@@ -155,49 +178,108 @@ impl Agent {
                     Err(error) => Err(format!("{node}: {error}")),
                 }
             });
+        let mut best: Option<Command> = None;
         for result in join_all(futures).await {
             match result {
-                Ok(Some(command)) => return Some(command),
+                Ok(Some(command)) => {
+                    if best
+                        .as_ref()
+                        .map(|current| command.term > current.term)
+                        .unwrap_or(true)
+                    {
+                        best = Some(command);
+                    }
+                }
                 Ok(None) => {}
                 Err(error) => tracing::warn!(error = %error, "command poll failed"),
             }
         }
-        None
+        best
     }
 
     async fn execute(&self, command: Command) {
         let result = match command.kind {
             CommandKind::Speedtest => match speedtest::run(&self.config.speedtest.binary).await {
                 Ok(result) => {
-                    if let Err(error) = speedtest::save_last(&self.last_speedtest_path, &result) {
-                        tracing::warn!(node = %self.config.node_name, error = %error, "save speedtest failed");
+                    if let Err(error) = result.validate() {
+                        Err(bounded_error(&error.to_string()))
+                    } else {
+                        if let Err(error) = speedtest::save_last(&self.last_speedtest_path, &result)
+                        {
+                            tracing::warn!(node = %self.config.node_name, error = %error, "save speedtest failed");
+                        }
+                        Ok(result)
                     }
-                    Ok(result)
                 }
-                Err(error) => Err(error.to_string()),
+                Err(error) => Err(bounded_error(&error.to_string())),
             },
         };
         let payload = CommandResult {
             command_id: command.id,
             node: command.node,
+            term: command.term,
             result,
         };
-        let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
-            let payload = payload.clone();
-            async move {
-                self.client
-                    .post(format!("{base}/api/v1/results"))
-                    .json(&payload)
-                    .timeout(Duration::from_secs(6))
-                    .send()
-                    .await
-                    .map(|_| node)
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
+                let payload = payload.clone();
+                async move {
+                    let response = self
+                        .client
+                        .post(format!("{base}/api/v1/results"))
+                        .json(&payload)
+                        .timeout(Duration::from_secs(6))
+                        .send()
+                        .await
+                        .with_context(|| format!("send speedtest result to {node}"))?;
+                    Ok::<_, anyhow::Error>((node, response.status()))
+                }
+            });
+            let mut acknowledged = false;
+            for result in join_all(futures).await {
+                match result {
+                    Ok((_, status)) if status == StatusCode::OK => acknowledged = true,
+                    Ok((_, status)) if status == StatusCode::NOT_FOUND => {}
+                    Ok((node, status)) => {
+                        tracing::warn!(node = %node, status = %status, "speedtest result rejected");
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = %error, "speedtest result replication failed");
+                    }
+                }
             }
-        });
-        for result in join_all(futures).await {
-            if let Err(error) = result {
-                tracing::warn!(error = %error, "speedtest result replication failed");
+            if acknowledged || Instant::now() >= deadline {
+                if !acknowledged {
+                    tracing::warn!(node = %self.config.node_name, "speedtest result was not acknowledged");
+                }
+                return;
             }
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
+    }
+}
+
+fn bounded_error(message: &str) -> String {
+    if message.len() <= 500 {
+        return message.to_string();
+    }
+    let mut end = 500;
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speedtest_errors_are_bounded_by_utf8_bytes() {
+        let message = "ошибка".repeat(200);
+        let bounded = bounded_error(&message);
+        assert!(bounded.len() <= 500);
+        assert!(message.starts_with(&bounded));
     }
 }

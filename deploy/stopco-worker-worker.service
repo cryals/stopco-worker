@@ -1,12 +1,14 @@
 [Unit]
 Description=Stopco Worker
-Wants=network-online.target docker.service
-After=network-online.target docker.service
+Wants=network-online.target
+After=network-online.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
 Type=simple
+User=stopco-worker
+Group=stopco-worker
 ExecStart=/usr/local/bin/stopco-worker /etc/stopco-worker/config.toml
 Restart=on-failure
 RestartSec=5
@@ -28,12 +30,17 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ReadWritePaths=/var/lib/stopco-worker /var/run/docker.sock
+ProtectClock=true
+ProtectHostname=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 LockPersonality=true
 RestrictSUIDSGID=true
+RestrictNamespaces=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RemoveIPC=true
 TasksMax=96
 MemoryMax=128M
 CPUQuota=50%
