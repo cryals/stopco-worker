@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.3.4] - 2026-11-30
+
+### Added
+
+- Periodic election state diagnostics with alive count, leader, term, lease timestamp and eligibility delay.
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed
@@ -73,4 +79,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.4...HEAD

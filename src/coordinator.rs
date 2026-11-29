@@ -361,11 +361,31 @@ impl Coordinator {
 
     async fn election_loop(self: Arc<Self>) -> Result<()> {
         let mut ticker = interval(Duration::from_secs(1));
+        let mut last_state_log = Instant::now();
         loop {
             ticker.tick().await;
             let election = {
                 let mut inner = self.inner.write().await;
                 let now = Instant::now();
+                if now.duration_since(last_state_log) >= Duration::from_secs(30) {
+                    info!(
+                        node = %self.config.node_name,
+                        alive = self.config.nodes.iter().filter(|definition| {
+                            definition.key == self.config.node_name
+                                || inner.peers.get(&definition.key)
+                                    .map(|peer| now.duration_since(peer.last_seen) <= PEER_STALE)
+                                    .unwrap_or(false)
+                        }).count(),
+                        leader = %inner.leader.as_deref().unwrap_or("none"),
+                        term = inner.term,
+                        leader_seen_at = ?inner.leader_seen_at,
+                        eligible_in_secs = inner.election_eligible_at
+                            .map(|at| at.saturating_duration_since(now).as_secs()),
+                        election_running = inner.election_started.is_some(),
+                        "election state"
+                    );
+                    last_state_log = now;
+                }
                 let alive = self
                     .config
                     .nodes
