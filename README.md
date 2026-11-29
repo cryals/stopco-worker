@@ -4,6 +4,7 @@ Low-resource Rust worker for Stopco node, tunnel and proxy health. One binary ru
 
 - RU-1, RU-2, PL-1, DE-1 and SE-1 collect metrics, proxy health and replicate state over a private mTLS full mesh;
 - a majority-based leader election selects the highest-priority alive worker;
+- WireGuard has redundant paths: RU-1/RU-2 connect to PL, SE and each other; PL and SE are directly connected; DE connects to PL and SE;
 - only the leader runs Telegram alerts, the public bot and nightly Speedtests;
 - if the leader disappears, another worker takes over automatically within about 15 seconds.
 

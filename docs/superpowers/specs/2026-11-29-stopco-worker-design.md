@@ -28,7 +28,8 @@ A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. Every n
 - Every worker pushes heartbeats, gossip and command results to all peers; every worker polls commands from all peers and deduplicates command IDs.
 - Leader is the highest-priority alive node when at least a majority of workers is reachable. Heartbeat timeout is 15 seconds; election runs every 2 seconds.
 - Only the leader serves queued commands, sends alerts, polls Telegram and runs nightly Speedtests. Followers continue collecting and replicating state.
-- WireGuard provides network isolation/encryption in depth; mTLS provides cryptographic peer identity and source-IP binding.
+- WireGuard provides network isolation/encryption in depth with redundant paths: RU-1/RU-2 peer with PL, SE and each other; PL peers directly with SE; DE peers with PL and SE. Loss of DE, PL or SE leaves the other four nodes connected and preserves quorum.
+- mTLS provides cryptographic peer identity and source-IP binding.
 - Telegram bot uses long polling. No administrator allowlist; per-chat rate limits and a global speedtest semaphore prevent abuse.
 
 ## Data contract

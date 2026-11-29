@@ -53,6 +53,8 @@
 - [x] GitHub Actions release build for Linux x86_64 (`v0.2.5`).
 - [x] Deploy identical worker bundles to all five nodes.
 - [x] Verify all services, mTLS APIs and leader failover DE -> PL -> DE.
+- [x] Add redundant WireGuard paths through SE and direct RU-1 <-> RU-2.
+- [x] Verify controlled loss of DE, PL and SE: remaining four nodes retain connectivity and quorum.
 - [x] Verify alert down/recovery transitions.
 - [ ] User-side `/status` and forced `/speedtest SE-1` confirmation.
 
