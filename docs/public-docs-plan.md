@@ -31,7 +31,7 @@
 ## 5. Verification
 
 - [x] `mkdocs build --strict`.
-- [x] Rust fmt, check, 21 tests, clippy, audit and cargo-deny.
+- [x] Rust fmt, check, 22 tests, clippy, audit and cargo-deny.
 - [x] Secret scan of tracked files.
 - [x] Visual check of the standard home page, documentation page, code block and flat mesh diagram.
 - [x] Confirm repository metadata and public visibility.

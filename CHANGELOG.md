@@ -2,6 +2,18 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.3.3] - 2026-11-30
+
+### Fixed
+
+- Preferred leader candidates now receive a deterministic election head start with fallback for lower-priority candidates.
+- Peer liveness timeout reduced from 15 to 12 seconds.
+- Election logs now include vote grants and vote totals.
+
+### Added
+
+- Regression test for priority-based election backoff.
+
 ## [0.3.2] - 2026-11-30
 
 ### Added
@@ -61,4 +73,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.3...HEAD

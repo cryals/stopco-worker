@@ -26,7 +26,7 @@ A low-resource Rust worker installed on RU-1, RU-2, PL-1, DE-1 and SE-1. Every n
 - One binary, one unified `worker` mode; legacy `agent`/`coordinator` modes remain for compatibility.
 - Every worker listens on its own WireGuard address using HTTPS with mutual TLS and has a unique server/client certificate pair.
 - Every worker pushes heartbeats, gossip and command results to all peers; every worker polls commands from all peers and deduplicates command IDs.
-- Leader is elected by majority vote with monotonic, persisted terms. Priority controls election backoff. Direct leader heartbeats refresh a 10-second lease; stale peers expire after 15 seconds. Commands and results carry the term and agents reject stale terms.
+- Leader is elected by majority vote with monotonic, persisted terms. Priority controls election backoff. Direct leader heartbeats refresh a 10-second lease; stale peers expire after 12 seconds. Commands and results carry the term and agents reject stale terms.
 - Only the leader serves queued commands, sends alerts, polls Telegram and runs nightly Speedtests. Followers continue collecting and replicating state.
 - WireGuard provides network isolation/encryption in depth with redundant paths: RU-1/RU-2 peer with PL, SE and each other; PL peers directly with SE; DE peers with PL and SE. Listen ports are fixed (PL/DE 1984, RU-1 52918, RU-2 2860, SE 44906). Loss of DE, PL or SE leaves the other four nodes connected and preserves quorum.
 - mTLS provides cryptographic peer identity and source-IP binding.

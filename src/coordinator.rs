@@ -51,7 +51,7 @@ use tracing::{info, warn};
 type Shared = Arc<Coordinator>;
 const MAX_PROXY_BODY: usize = 1024 * 1024;
 const LEADER_LEASE: Duration = Duration::from_secs(10);
-const PEER_STALE: Duration = Duration::from_secs(15);
+const PEER_STALE: Duration = Duration::from_secs(12);
 const ELECTION_TIMEOUT: Duration = Duration::from_secs(4);
 const COMMAND_LEADER_GRACE: Duration = Duration::from_secs(5);
 
@@ -397,10 +397,7 @@ impl Coordinator {
                 } else if inner.leader.as_deref() == Some(self.config.node_name.as_str()) {
                     None
                 } else {
-                    let preferred = alive
-                        .iter()
-                        .min_by_key(|node| node.priority)
-                        .map(|node| node.key.as_str());
+                    let preferred = alive.iter().min_by_key(|node| node.priority).copied();
                     let leader_priority = inner
                         .leader
                         .as_ref()
@@ -408,7 +405,8 @@ impl Coordinator {
                             self.config.nodes.iter().find(|node| node.key == *leader)
                         })
                         .map(|node| node.priority);
-                    let preempt = preferred == Some(self.config.node_name.as_str())
+                    let preempt = preferred.map(|node| node.key.as_str())
+                        == Some(self.config.node_name.as_str())
                         && leader_priority
                             .map(|priority| self.config.local_node().priority < priority)
                             .unwrap_or(false);
@@ -420,9 +418,12 @@ impl Coordinator {
                         inner.election_started = None;
                         None
                     } else {
-                        inner
-                            .election_eligible_at
-                            .get_or_insert(now + self.election_delay());
+                        inner.election_eligible_at.get_or_insert(
+                            now + campaign_delay(
+                                self.config.local_node().priority,
+                                preferred.map(|node| node.priority),
+                            ),
+                        );
                         let eligible = inner
                             .election_eligible_at
                             .map(|at| now >= at)
@@ -505,6 +506,7 @@ impl Coordinator {
                 inner.votes.insert(node, term);
             }
         }
+        info!(node = %self.config.node_name, term, votes = inner.votes.len(), "election vote result");
         if has_quorum(inner.votes.len(), self.config.nodes.len()) {
             self.become_leader(&mut inner, Instant::now())?;
         }
@@ -1519,6 +1521,9 @@ async fn accept_vote(
             );
         }
     }
+    if granted {
+        info!(node = %shared.config.node_name, candidate = %inner.voted_for.as_deref().unwrap_or_default(), term = inner.term, "vote granted");
+    }
     Json(VoteResponse {
         term: inner.term,
         granted,
@@ -1717,6 +1722,14 @@ fn error_response(status: StatusCode, error: &str) -> Response {
         .into_response()
 }
 
+fn campaign_delay(local_priority: u8, preferred_priority: Option<u8>) -> Duration {
+    let local = Duration::from_secs(u64::from((local_priority / 10).max(1)));
+    let fallback = preferred_priority
+        .map(|preferred| preferred.saturating_sub(local_priority) / 10)
+        .unwrap_or(0);
+    local + Duration::from_secs(u64::from(fallback) * 2)
+}
+
 fn leader_lease_valid(seen_at: Option<i64>, now: i64) -> bool {
     seen_at
         .map(|seen| seen <= now + 300 && now.saturating_sub(seen) < LEADER_LEASE.as_secs() as i64)
@@ -1743,6 +1756,15 @@ mod tests {
     fn next_midnight_is_positive() {
         assert!(seconds_to_next_midnight_msk() > 0);
         assert!(seconds_to_next_midnight_msk() <= 86_400);
+    }
+
+    #[test]
+    fn preferred_candidate_gets_an_election_head_start() {
+        let preferred = campaign_delay(20, Some(20));
+        let next = campaign_delay(30, Some(20));
+        let last = campaign_delay(40, Some(20));
+        assert!(next > preferred);
+        assert!(last > next);
     }
 
     #[test]

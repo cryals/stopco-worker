@@ -25,7 +25,7 @@
 ## 4. Leader election
 
 - [x] Gossip every 5 seconds with node key, priority, term and observed leader.
-- [x] Track peer liveness with a 15-second timeout.
+- [x] Track peer liveness with a 12-second timeout.
 - [x] Elect the highest-priority alive node only with a reachable majority.
 - [x] Gate command serving, alerts, Telegram polling and nightly Speedtests on leadership.
 - [x] Reset alert state on leadership acquisition to avoid missed transitions.
@@ -44,7 +44,7 @@
 
 - [x] Unit tests for majority voting, quorum, term/offset invariants, certificate/source binding, command/result validation, formatting and parsing.
 - [x] Integration checks for mTLS API, replication and leader transitions.
-- [x] Run fmt, check, 21 tests and clippy with warnings denied.
+- [x] Run fmt, check, 22 tests and clippy with warnings denied.
 - [x] Run cargo audit and cargo-deny; no vulnerabilities or unmaintained warnings remain.
 
 ## 7. Packaging and deployment

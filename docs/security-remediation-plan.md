@@ -33,7 +33,7 @@ Status: code remediation complete; release and five-node verification pending.
 ## Verification
 
 - [x] Unit tests for certificate/source binding, offset majority, result validation, config exposure and token redaction.
-- [x] `cargo fmt`, `check`, `test` (21 tests), `clippy -D warnings`.
+- [x] `cargo fmt`, `check`, `test` (22 tests), `clippy -D warnings`.
 - [x] `cargo audit --deny warnings`: no vulnerabilities or unmaintained warnings.
 - [x] `cargo deny check advisories sources bans licenses`: policy passes; duplicate-version warnings remain for transitive `base64`, `syn` and Windows-only `windows-sys`.
 - [ ] Negative live mTLS tests: missing/untrusted/wrong-node certificate.
