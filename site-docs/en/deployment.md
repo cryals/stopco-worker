@@ -32,7 +32,7 @@ Credentials are loaded through `LoadCredential`. Config and credentials are owne
 
 ## Host requirements
 
-- Linux x86-64 with systemd;
+- Linux x86-64 with glibc 2.35 or newer and systemd;
 - root access for installation;
 - OpenSSL 3, curl, and readelf;
 - a WireGuard `/32` for the node;

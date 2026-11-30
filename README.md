@@ -23,7 +23,7 @@
 
 ## Быстрый старт
 
-Требования: Rust 1.88+, Linux x86_64 для release, Git, systemd, OpenSSL 3, curl и readelf.
+Требования: Rust 1.88+, Linux x86_64 с glibc 2.35+ для release, Git, systemd, OpenSSL 3, curl и readelf.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git

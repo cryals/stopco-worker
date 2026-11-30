@@ -6,7 +6,10 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use futures::StreamExt;
 use reqwest::{Client, StatusCode};
+use ring::signature::{UnparsedPublicKey, ED25519};
+use rustls::pki_types::{pem::PemObject, SubjectPublicKeyInfoDer};
 use serde::Deserialize;
+use sha2::Digest;
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -39,6 +42,7 @@ struct GithubAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+    digest: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,11 +159,25 @@ async fn perform_update(config: &Config, client: &Client) -> Result<()> {
         bail!("latest GitHub release is not stable");
     }
     let latest = Version::parse(&release.tag_name)?;
-    let current = binary_version(Path::new(BINARY_PATH))?;
-    if latest <= current {
-        info!(node = %config.node_name, current = %current, latest = %latest, "already current");
+    let current = match binary_version(Path::new(BINARY_PATH)) {
+        Ok(version) => Some(version),
+        Err(error) => {
+            tracing::warn!(error = %error, "installed binary version unavailable; continuing with signed update");
+            None
+        }
+    };
+    let current_order = current.unwrap_or(Version {
+        major: 0,
+        minor: 0,
+        patch: 0,
+    });
+    if latest <= current_order {
+        info!(node = %config.node_name, current = %current_order, latest = %latest, "already current");
         return Ok(());
     }
+    let current_label = current
+        .map(|version| version.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
 
     let binary_asset = release
         .assets
@@ -196,25 +214,28 @@ async fn perform_update(config: &Config, client: &Client) -> Result<()> {
 
     let binary = fs::read(&binary_path).context("read verified update binary")?;
     install_binary(&binary)?;
-    info!(node = %config.node_name, from = %current, to = %latest, "update installed");
+    info!(node = %config.node_name, from = %current_label, to = %latest, "update installed");
     if let Err(error) = restart_and_wait(config).await {
         let rollback = rollback_and_wait(config).await;
         match rollback {
             Ok(()) => bail!(
                 "{} → {} health check failed: {error:#}; previous version restored",
-                current,
+                current_label,
                 latest
             ),
             Err(rollback_error) => bail!(
                 "{} → {} health check failed: {error:#}; rollback failed: {rollback_error:#}",
-                current,
+                current_label,
                 latest
             ),
         }
     }
     notify_update(
         config,
-        &format!("✅ {} updated: {} → {}.", config.node_name, current, latest),
+        &format!(
+            "✅ {} updated: {} → {}.",
+            config.node_name, current_label, latest
+        ),
     )
     .await;
     info!(node = %config.node_name, version = %latest, "update completed");
@@ -234,6 +255,10 @@ fn validate_asset_size(asset: &GithubAsset, maximum: u64) -> Result<()> {
         .starts_with("https://github.com/")
     {
         bail!("release asset {} has an untrusted download URL", asset.name);
+    }
+    let expected = asset.digest.strip_prefix("sha256:").unwrap_or_default();
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("release asset {} has no valid SHA-256 digest", asset.name);
     }
     Ok(())
 }
@@ -317,6 +342,19 @@ async fn download_asset(
         );
     }
     file.sync_all().context("sync release asset")?;
+    drop(file);
+    verify_asset_digest(target, &asset.digest)
+        .with_context(|| format!("verify release asset {} digest", asset.name))?;
+    Ok(())
+}
+
+fn verify_asset_digest(path: &Path, expected: &str) -> Result<()> {
+    let expected = expected.strip_prefix("sha256:").unwrap_or_default();
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let actual = hex::encode(sha2::Sha256::digest(&bytes));
+    if !expected.eq_ignore_ascii_case(&actual) {
+        bail!("SHA-256 digest mismatch");
+    }
     Ok(())
 }
 
@@ -327,22 +365,14 @@ fn verify_signature(binary: &Path, signature: &Path, public_key: &Path) -> Resul
         public_key = %public_key.display(),
         "verifying release signature"
     );
-    let output = Command::new("openssl")
-        .args(["pkeyutl", "verify", "-pubin", "-inkey"])
-        .arg(public_key)
-        .args(["-rawin", "-in"])
-        .arg(binary)
-        .arg("-sigfile")
-        .arg(signature)
-        .output()
-        .context("verify release signature")?;
-    if !output.status.success() {
-        bail!(
-            "release signature verification failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(())
+    let public_key_pem = fs::read(public_key).context("read release verification public key")?;
+    let public_key_der = SubjectPublicKeyInfoDer::from_pem_slice(&public_key_pem)
+        .context("parse release verification public key")?;
+    let binary = fs::read(binary).context("read release binary for signature verification")?;
+    let signature = fs::read(signature).context("read release signature")?;
+    UnparsedPublicKey::new(&ED25519, public_key_der.as_ref())
+        .verify(&binary, &signature)
+        .map_err(|_| anyhow::anyhow!("release signature verification failed"))
 }
 
 fn binary_version(binary: &Path) -> Result<Version> {
@@ -563,6 +593,7 @@ mod tests {
                 "https://github.com/cryals/stopco-worker/releases/download/v0.5.0/stopco-worker"
                     .to_string(),
             size: 1024,
+            digest: format!("sha256:{}", "11".repeat(32)),
         };
         assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_ok());
         asset.size = MAX_BINARY_BYTES + 1;
@@ -570,5 +601,25 @@ mod tests {
         asset.size = 1024;
         asset.browser_download_url = "https://example.com/stopco-worker".to_string();
         assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_err());
+    }
+
+    #[test]
+    fn asset_digest_detects_corruption() {
+        let path = std::env::temp_dir().join(format!(
+            "stopco-update-digest-test-{}-{}.bin",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::write(&path, b"verified release bytes").expect("write test asset");
+        let digest = format!(
+            "sha256:{}",
+            hex::encode(sha2::Sha256::digest(b"verified release bytes"))
+        );
+        assert!(verify_asset_digest(&path, &digest).is_ok());
+        assert!(verify_asset_digest(&path, &format!("sha256:{}", "00".repeat(32))).is_err());
+        let _ = fs::remove_file(path);
     }
 }

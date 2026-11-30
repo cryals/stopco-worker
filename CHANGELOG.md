@@ -2,6 +2,14 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.3] - 2026-11-30
+
+### Fixed
+
+- Updater now verifies the GitHub-provided SHA-256 digest of every release asset before signature verification.
+- Updater verifies Ed25519 signatures natively with `ring`, avoiding OpenSSL subprocess behavior in the multi-threaded runtime.
+- Updater can replace a missing, corrupted, or incompatible installed binary when the current version cannot be executed.
+
 ## [0.5.2] - 2026-11-30
 
 ### Fixed
@@ -154,4 +162,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.3...HEAD

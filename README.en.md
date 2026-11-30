@@ -23,7 +23,7 @@ Five independent workers, an mTLS full mesh, majority-vote leader election and a
 
 ## Quick start
 
-Requirements: Rust 1.88+, Linux x86_64 for release builds, Git, systemd, OpenSSL 3, curl, and readelf.
+Requirements: Rust 1.88+, Linux x86_64 with glibc 2.35+ for release builds, Git, systemd, OpenSSL 3, curl, and readelf.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git

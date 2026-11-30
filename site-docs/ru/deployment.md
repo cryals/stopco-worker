@@ -32,7 +32,7 @@ Credentials загружаются через `LoadCredential`. Config и creden
 
 ## Требования к хосту
 
-- Linux x86-64 и systemd;
+- Linux x86-64 с glibc 2.35 или новее и systemd;
 - root-доступ для установки;
 - OpenSSL 3, curl и readelf;
 - WireGuard `/32` для ноды;
