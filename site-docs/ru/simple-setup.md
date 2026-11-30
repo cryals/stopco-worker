@@ -28,7 +28,7 @@ chmod +x stopco-worker
 Ожидаемый ответ:
 
 ```text
-stopco-worker 0.6.0
+stopco-worker 0.6.1
 ```
 
 ## Шаг 2. Скачайте installer и публичный ключ
