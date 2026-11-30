@@ -14,12 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all -- --check
+      - run: bash -n deploy/install.sh deploy/generate-pki.sh scripts/measure-resources.sh
       - run: cargo check --all-targets --locked
       - run: cargo test --all-targets --locked
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -44,12 +47,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.0"
           targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Validate release binary
+        run: |
+          set -euo pipefail
+          binary=target/x86_64-unknown-linux-gnu/release/stopco-worker
+          test -x "$binary"
+          "$binary" --version | grep -Eq '^stopco-worker [0-9]+\.[0-9]+\.[0-9]+$'
+          readelf -h "$binary" | grep 'X86-64' >/dev/null
       - name: Package and sign release
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -60,6 +72,7 @@ jobs:
           cp target/x86_64-unknown-linux-gnu/release/stopco-worker dist/
           tar -C dist -czf stopco-worker-x86_64-unknown-linux-gnu.tar.gz stopco-worker
           printf '%s' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/signing/key.pem"
+          trap 'shred -u "$RUNNER_TEMP/signing/key.pem"' EXIT
           openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
             -in dist/stopco-worker -out dist/stopco-worker.sig
           openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
@@ -71,6 +84,7 @@ jobs:
             -in stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
             -sigfile stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
           shred -u "$RUNNER_TEMP/signing/key.pem"
+          trap - EXIT
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: |

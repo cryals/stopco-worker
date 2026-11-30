@@ -9,6 +9,7 @@ mod services;
 mod speedtest;
 mod telegram;
 mod tls;
+mod update;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -42,6 +43,12 @@ enum Command {
     Node {
         #[command(subcommand)]
         command: NodeCommand,
+    },
+    /// Install the latest signed GitHub release
+    Update {
+        /// Path to the TOML config
+        #[arg(long, value_name = "CONFIG")]
+        config: PathBuf,
     },
 }
 
@@ -109,7 +116,7 @@ fn main() -> ExitCode {
     let cli_mode = first.is_some_and(|value| {
         matches!(
             value.to_str(),
-            Some("run" | "node" | "--help" | "-h" | "--version" | "-V")
+            Some("run" | "node" | "update" | "--help" | "-h" | "--version" | "-V")
         ) || value.to_string_lossy().starts_with('-')
     });
 
@@ -120,6 +127,7 @@ fn main() -> ExitCode {
                 NodeCommand::Add(args) => add_node(*args),
                 NodeCommand::Sync(args) => sync_nodes(args),
             },
+            Some(Command::Update { config }) => run_update(config),
             None => run_worker(default_config_path()),
         }
     } else {
@@ -138,6 +146,14 @@ fn main() -> ExitCode {
 
 fn default_config_path() -> PathBuf {
     PathBuf::from("/etc/stopco-worker/config.toml")
+}
+
+fn run_update(config: PathBuf) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("build updater runtime")?;
+    runtime.block_on(update::run(&config))
 }
 
 fn add_node(args: AddNodeArgs) -> Result<()> {

@@ -71,7 +71,8 @@ cp deploy/config.example.toml config.toml
 - общий список peers и их WireGuard IP;
 - SHA-256 fingerprint DER client certificate каждого peer;
 - приоритет, tunnel labels и service checks;
-- `authorized_chat_ids` и `speedtest_daily_limit`.
+- `authorized_chat_ids`, `authorized_user_ids` и `speedtest_daily_limit`;
+- `[updates] enabled = true` для signed автообновления.
 
 Fingerprint вычисляется так:
 

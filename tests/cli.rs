@@ -122,11 +122,26 @@ fn help_and_version_are_available() {
     let help = run(command_with_openssl().arg("--help"));
     assert_success(&help);
     assert!(String::from_utf8_lossy(&help.stdout).contains("node"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("update"));
     assert!(String::from_utf8_lossy(&help.stderr).is_empty());
 
     let version = run(command_with_openssl().arg("--version"));
     assert_success(&version);
     assert!(String::from_utf8_lossy(&version.stdout).contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn disabled_updater_exits_without_network_access() {
+    let temp = TempDir::new("updates-disabled");
+    let config = temp.path().join("config.toml");
+    let text = include_str!("../deploy/config.example.toml")
+        .replace("[updates]\nenabled = true", "[updates]\nenabled = false");
+    fs::write(&config, text).expect("write config");
+    let output = run(command_with_openssl()
+        .args(["update", "--config"])
+        .arg(&config));
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).is_empty());
 }
 
 #[test]
@@ -443,6 +458,46 @@ fn incomplete_config_set_is_rejected_before_issuing_certificates() {
     ]));
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("incomplete per-node config set"));
+    assert!(!bundle.exists());
+    assert!(!pki.join("clients/RU-3").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn insecure_ca_key_is_rejected_before_issuing_certificates() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new("insecure-ca");
+    let pki = temp.path().join("pki");
+    let configs = temp.path().join("configs");
+    let bundle = temp.path().join("join-RU-3");
+    fs::create_dir_all(&pki).expect("pki dir");
+    fs::create_dir_all(&configs).expect("configs dir");
+    create_ca(&pki);
+    write_config_set(&configs);
+    fs::set_permissions(pki.join("ca.key"), fs::Permissions::from_mode(0o644))
+        .expect("chmod ca key");
+    let output = run(command_with_openssl().args([
+        "node",
+        "add",
+        "--pki-dir",
+        pki.to_str().expect("pki path"),
+        "--configs-dir",
+        configs.to_str().expect("configs path"),
+        "--key",
+        "RU-3",
+        "--name",
+        "SPB-3",
+        "--public-ip",
+        "203.0.113.16",
+        "--wg-ip",
+        "10.8.0.8",
+        "--priority",
+        "60",
+        "--output-dir",
+        bundle.to_str().expect("bundle path"),
+    ]));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("group or world accessible"));
     assert!(!bundle.exists());
     assert!(!pki.join("clients/RU-3").exists());
 }

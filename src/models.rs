@@ -12,6 +12,8 @@ pub struct Heartbeat {
     pub ram_total_bytes: u64,
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
+    #[serde(default = "default_metrics_available")]
+    pub metrics_available: bool,
     pub remnanode: bool,
     pub front_proxy: bool,
     #[serde(default)]
@@ -139,6 +141,10 @@ pub enum HealthState {
     Up,
     Down,
     Unknown,
+}
+
+fn default_metrics_available() -> bool {
+    true
 }
 
 pub fn now_timestamp() -> i64 {

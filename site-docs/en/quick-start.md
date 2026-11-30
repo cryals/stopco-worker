@@ -71,7 +71,8 @@ For each node, set:
 - the shared peer list and each peer's WireGuard IP;
 - the SHA-256 fingerprint of each peer's DER client certificate;
 - priority, tunnel labels, and service checks;
-- `authorized_chat_ids` and `speedtest_daily_limit`.
+- `authorized_chat_ids`, `authorized_user_ids`, and `speedtest_daily_limit`;
+- `[updates] enabled = true` for signed automatic updates.
 
 Calculate the fingerprint with:
 

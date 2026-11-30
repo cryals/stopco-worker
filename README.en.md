@@ -23,7 +23,7 @@ Five independent workers, an mTLS full mesh, majority-vote leader election and a
 
 ## Quick start
 
-Requirements: Rust 1.88+, Linux x86_64 for release builds, Git, systemd and OpenSSL 3.
+Requirements: Rust 1.88+, Linux x86_64 for release builds, Git, systemd, OpenSSL 3, curl, and readelf.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git
@@ -60,7 +60,20 @@ sudo ./deploy/install.sh worker \
   ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
 ```
 
-The installer creates the `stopco-worker` user, sets `0600` permissions, validates the systemd unit and restarts the service. Docker is not required.
+The installer creates the `stopco-worker` user, sets `0600` permissions, verifies signature/version/ELF, preserves the previous version, and rolls back after a failed health check. Docker is not required.
+
+## Automatic updates
+
+```toml
+[updates]
+enabled = true
+```
+
+The timer runs a signed update at 05:00 Moscow time with up to 14 minutes of jitter. Ed25519 signature, version, and mTLS health are verified. With `enabled = false`, the timer exits without network access or system changes. Manual run:
+
+```bash
+sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml
+```
 
 ## Add a node
 
@@ -86,8 +99,8 @@ The command issues certificates, creates the fingerprint and join bundle, and up
 | --- | --- |
 | `/start` | Command list |
 | `/ping` | Bot health check |
-| `/status` | CPU, RAM, disk, tunnels, services and the latest Speedtest |
-| `/speedtest` | Node list, restricted to authorized chats |
+| `/status` | CPU, RAM, disk, tunnels, services and the latest Speedtest; requires an authorized chat and user |
+| `/speedtest` | Node list, restricted to authorized chats and users |
 | `/speedtest <node>` | Forced Ookla Speedtest |
 
 Nightly Speedtests run sequentially at 00:00 Europe/Moscow.
@@ -99,8 +112,9 @@ Nightly Speedtests run sequentially at 00:00 Europe/Moscow.
 - Election terms and votes are persisted with fsync.
 - Telegram tokens and private keys are loaded through systemd credentials.
 - Forced Speedtests use cooldowns, a persistent daily quota and a bounded queue.
-- Release binaries and tarballs are signed with Ed25519.
-- CI uses least-privilege tokens and pinned Actions.
+- Telegram transport has global/per-chat rate limits and respects `retry_after`.
+- Release binaries and tarballs are signed with Ed25519; the installer is atomic and rolls back on failure.
+- CI uses least-privilege tokens and pinned Actions; `main` is protected by PR/review/CI rules.
 
 The private CA key, production configuration, tokens and operational bundles are not stored in this repository. Report vulnerabilities through [SECURITY.md](SECURITY.md).
 

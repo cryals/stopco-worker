@@ -30,32 +30,87 @@ The `deploy/stopco-worker-worker.service` unit includes:
 
 Credentials are loaded through `LoadCredential`. Config and credentials are owned by `stopco-worker` and have `0600` permissions.
 
-## Rollout
+## Host requirements
 
-When upgrading the gossip or commands protocol, stop all workers while replacing files. Mixing incompatible versions in one mesh is unsafe.
+- Linux x86-64 with systemd;
+- root access for installation;
+- OpenSSL 3, curl, and readelf;
+- a WireGuard `/32` for the node;
+- outbound HTTPS to GitHub, Telegram, and the Xray Checker API;
+- synchronized clocks, preferably through chrony or systemd-timesyncd.
 
-```bash
-# On each node
-sudo systemctl stop stopco-worker
+## Step-by-step installation
 
-# Install the signed binary
-sudo ./deploy/install.sh worker \
-  ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
+1. Download the binary, signature, and release sources:
+
+   ```bash
+   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker
+   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker.sig
+   git clone https://github.com/cryals/stopco-worker.git
+   cd stopco-worker
+   git checkout "$(git describe --tags --abbrev=0)"
+   ```
+
+2. Verify the signature:
+
+   ```bash
+   openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
+     -in stopco-worker -sigfile stopco-worker.sig
+   ```
+
+3. Prepare `config.toml` from `deploy/config.example.toml`. Fill in the node key/IP, WireGuard IP, certificate fingerprints, chat/user IDs, and `public_api_url`. Keep automatic updates enabled with:
+
+   ```toml
+   [updates]
+   enabled = true
+   ```
+
+4. Prepare the credentials directory with `ca.pem`, `client-cert.pem`, `client-key.pem`, `server-cert.pem`, `server-key.pem`, and `telegram-token`. Private keys and the token must be `0600`.
+
+5. Run the installer:
+
+   ```bash
+   sudo ./deploy/install.sh worker \
+     ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
+   ```
+
+6. The installer verifies the signature, version, and ELF architecture, preserves the previous binary/config/unit, installs the worker, update service, and timer, then restarts and checks both `systemctl is-active` and mTLS `/health`. It rolls back on failure.
+
+7. Verify the timer and service:
+
+   ```bash
+   systemctl list-timers stopco-worker-update.timer
+   systemctl status stopco-worker --no-pager
+   journalctl -u stopco-worker -n 50 --no-pager
+   ```
+
+8. Repeat on the remaining nodes. For a gossip/commands protocol upgrade, stop all workers first, update them, and start them together. Do not mix incompatible versions.
+
+## Disable automatic updates
+
+```toml
+[updates]
+enabled = false
 ```
 
-The installer restarts the service. After all nodes are running, wait for a new leader term and check `/status`.
+```bash
+sudo systemctl restart stopco-worker
+```
+
+The timer may remain enabled: the oneshot service reads the config and exits without network access or system changes.
 
 ## Rollback
 
-Before upgrading, save:
+The installer and updater keep `/usr/local/bin/stopco-worker.previous`. For a manual rollback:
 
 ```bash
-sudo cp -a /usr/local/bin/stopco-worker /root/stopco-worker.previous
-sudo cp -a /etc/systemd/system/stopco-worker.service /root/stopco-worker.service.previous
-sudo cp -a /etc/stopco-worker /root/stopco-worker-config.previous
+sudo systemctl stop stopco-worker
+sudo install -m 0755 /usr/local/bin/stopco-worker.previous /usr/local/bin/stopco-worker
+sudo systemctl start stopco-worker
+systemctl is-active stopco-worker
 ```
 
-To roll back, restore the files, run `systemctl daemon-reload`, and restart the service. Election state can be retained: a higher term is safer than an old one.
+Election state can be retained.
 
 ## Mesh verification
 

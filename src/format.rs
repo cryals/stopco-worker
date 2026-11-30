@@ -29,19 +29,23 @@ fn render_node(node: &NodeView<'_>) -> String {
     let definition = node.definition;
     let mut warnings = Vec::new();
     let (cpu, ram, disk) = if let Some(heartbeat) = node.heartbeat {
-        (
-            format!("{:.0}%", heartbeat.cpu_percent),
-            format!(
-                "{}/{}",
-                format_gb(heartbeat.ram_used_bytes),
-                format_gb(heartbeat.ram_total_bytes)
-            ),
-            format!(
-                "{}/{}",
-                format_gb(heartbeat.disk_used_bytes),
-                format_gb(heartbeat.disk_total_bytes)
-            ),
-        )
+        if heartbeat.metrics_available {
+            (
+                format!("{:.0}%", heartbeat.cpu_percent),
+                format!(
+                    "{}/{}",
+                    format_gb(heartbeat.ram_used_bytes),
+                    format_gb(heartbeat.ram_total_bytes)
+                ),
+                format!(
+                    "{}/{}",
+                    format_gb(heartbeat.disk_used_bytes),
+                    format_gb(heartbeat.disk_total_bytes)
+                ),
+            )
+        } else {
+            ("n/a".to_string(), "n/a".to_string(), "n/a".to_string())
+        }
     } else {
         warnings.push("worker down".to_string());
         ("n/a".to_string(), "n/a".to_string(), "n/a".to_string())

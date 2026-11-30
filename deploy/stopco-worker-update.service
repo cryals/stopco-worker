@@ -1,0 +1,37 @@
+[Unit]
+Description=Stopco Worker signed update
+Wants=network-online.target
+After=network-online.target stopco-worker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml
+Environment=RUST_LOG=info
+TimeoutStartSec=20min
+UMask=0077
+LoadCredential=telegram-token:/etc/stopco-worker/credentials/telegram-token
+LoadCredential=ca.pem:/etc/stopco-worker/credentials/ca.pem
+LoadCredential=client-cert.pem:/etc/stopco-worker/credentials/client-cert.pem
+LoadCredential=client-key.pem:/etc/stopco-worker/credentials/client-key.pem
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /var/lib/stopco-worker
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+TasksMax=64
+MemoryMax=128M
+Nice=10
+IOSchedulingClass=idle

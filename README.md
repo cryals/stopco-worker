@@ -23,7 +23,7 @@
 
 ## Быстрый старт
 
-Требования: Rust 1.88+, Linux x86_64 для release, Git, systemd и OpenSSL 3.
+Требования: Rust 1.88+, Linux x86_64 для release, Git, systemd, OpenSSL 3, curl и readelf.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git
@@ -60,7 +60,20 @@ sudo ./deploy/install.sh worker \
   ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
 ```
 
-Installer создаёт пользователя `stopco-worker`, выставляет права `0600`, проверяет systemd unit и перезапускает сервис. Docker не нужен.
+Installer создаёт пользователя `stopco-worker`, выставляет права `0600`, проверяет подпись/версию/ELF, сохраняет предыдущую версию и откатывает её при failed health check. Docker не нужен.
+
+## Автообновление
+
+```toml
+[updates]
+enabled = true
+```
+
+Timer запускает signed update в 05:00 МСК с jitter до 14 минут. Проверяются Ed25519-подпись, версия и mTLS health. При `enabled = false` timer завершается без сети и изменений. Команда для ручного запуска:
+
+```bash
+sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml
+```
 
 ## Добавление ноды
 
@@ -86,8 +99,8 @@ Installer создаёт пользователя `stopco-worker`, выстав�
 | --- | --- |
 | `/start` | Список команд |
 | `/ping` | Проверка бота |
-| `/status` | CPU, RAM, disk, tunnels, services и последний Speedtest |
-| `/speedtest` | Список нод, доступно разрешённым чатам |
+| `/status` | CPU, RAM, disk, tunnels, services и последний Speedtest; нужны authorized chat и user |
+| `/speedtest` | Список нод, доступно разрешённым чатам и пользователям |
 | `/speedtest <node>` | Принудительный Ookla Speedtest |
 
 Ночные Speedtests выполняются последовательно в 00:00 Europe/Moscow.
@@ -99,8 +112,9 @@ Installer создаёт пользователя `stopco-worker`, выстав�
 - Election term и vote сохраняются на диск с fsync.
 - Telegram token и private keys загружаются через systemd credentials.
 - Forced Speedtest имеет cooldown, persistent daily quota и bounded queue.
-- Release binary и tarball подписаны Ed25519.
-- CI использует least-privilege tokens и pinned Actions.
+- Telegram transport имеет global/per-chat rate limits и учитывает `retry_after`.
+- Release binary и tarball подписаны Ed25519; installer атомарен и откатывается при сбое.
+- CI использует least-privilege tokens и pinned Actions; `main` защищён PR/review/CI rules.
 
 Приватный CA key, production config, токены и operational bundles не хранятся в этом репозитории. О найденной уязвимости сообщайте по [SECURITY.md](SECURITY.md).
 

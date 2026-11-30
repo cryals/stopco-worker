@@ -28,11 +28,11 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     io::Write,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::{Duration, Instant},
 };
@@ -54,6 +54,9 @@ const LEADER_LEASE: Duration = Duration::from_secs(10);
 const PEER_STALE: Duration = Duration::from_secs(12);
 const ELECTION_TIMEOUT: Duration = Duration::from_secs(4);
 const COMMAND_LEADER_GRACE: Duration = Duration::from_secs(5);
+const COMMAND_GLOBAL_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_COMMAND_CHATS: usize = 4096;
+const MAX_HANDSHAKES_PER_IP: usize = 4;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ElectionRecord {
@@ -88,12 +91,69 @@ struct AlertState {
     tunnels: HashMap<String, bool>,
 }
 
+impl AlertState {
+    fn down_checks(&self) -> Vec<String> {
+        let mut checks = Vec::new();
+        if self.worker_down {
+            checks.push("worker".to_string());
+        }
+        if self.remnanode_down {
+            checks.push("remnanode".to_string());
+        }
+        if self.front_proxy_down {
+            checks.push("front proxy".to_string());
+        }
+        checks.extend(
+            self.tunnels
+                .iter()
+                .filter(|(_, down)| **down)
+                .map(|(label, _)| format!("{label} tunnel")),
+        );
+        checks.sort();
+        checks
+    }
+
+    fn any_down(&self) -> bool {
+        self.worker_down
+            || self.remnanode_down
+            || self.front_proxy_down
+            || self.tunnels.values().any(|down| *down)
+    }
+}
+
+#[derive(Clone, Default)]
+struct IncidentRecord {
+    state: AlertState,
+    started_at: Option<Instant>,
+    last_notified: Option<Instant>,
+}
+
 struct ActiveCommand {
     node: String,
     term: u64,
     created_at: Instant,
     waiter: oneshot::Sender<Result<SpeedtestResult, String>>,
     _permit: OwnedSemaphorePermit,
+}
+
+struct HandshakePermit {
+    counts: Arc<StdMutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl Drop for HandshakePermit {
+    fn drop(&mut self) {
+        let mut counts = self
+            .counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = counts.get_mut(&self.ip) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&self.ip);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -115,11 +175,15 @@ struct Inner {
     proxy_api_ok: bool,
     proxy_updated_at: Option<Instant>,
     tunnel_down_counts: HashMap<String, u32>,
+    proxy_failures: u32,
+    proxy_was_down: bool,
+    proxy_down_since: Option<Instant>,
+    proxy_last_notified: Option<Instant>,
     commands: VecDeque<Command>,
     active_commands: HashMap<String, ActiveCommand>,
-    alert_state: HashMap<String, AlertState>,
-    last_alert: HashMap<String, Instant>,
+    incidents: HashMap<String, IncidentRecord>,
     chat_last_command: HashMap<i64, Instant>,
+    last_command_global: Option<Instant>,
     chat_last_speedtest: HashMap<i64, Instant>,
     peer_request_times: HashMap<String, VecDeque<Instant>>,
     speedtest_day: i64,
@@ -137,6 +201,7 @@ pub struct Coordinator {
     current_term: Arc<AtomicU64>,
     speedtest_slots: Arc<Semaphore>,
     connection_slots: Arc<Semaphore>,
+    handshake_counts: Arc<StdMutex<HashMap<IpAddr, usize>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -185,11 +250,15 @@ impl Coordinator {
                 proxy_api_ok: false,
                 proxy_updated_at: None,
                 tunnel_down_counts: HashMap::new(),
+                proxy_failures: 0,
+                proxy_was_down: false,
+                proxy_down_since: None,
+                proxy_last_notified: None,
                 commands: VecDeque::new(),
                 active_commands: HashMap::new(),
-                alert_state: HashMap::new(),
-                last_alert: HashMap::new(),
+                incidents: HashMap::new(),
                 chat_last_command: HashMap::new(),
+                last_command_global: None,
                 chat_last_speedtest: HashMap::new(),
                 peer_request_times: HashMap::new(),
                 speedtest_day,
@@ -199,6 +268,7 @@ impl Coordinator {
             current_term,
             speedtest_slots: Arc::new(Semaphore::new(1)),
             connection_slots: Arc::new(Semaphore::new(32)),
+            handshake_counts: Arc::new(StdMutex::new(HashMap::new())),
         })
     }
 
@@ -273,6 +343,11 @@ impl Coordinator {
             let Ok(_permit) = self.connection_slots.clone().try_acquire_owned() else {
                 continue;
             };
+            let Some(handshake_permit) =
+                Self::try_acquire_handshake(&self.handshake_counts, addr.ip())
+            else {
+                continue;
+            };
             let acceptor = acceptor.clone();
             let app = app.clone();
             tokio::spawn(async move {
@@ -280,6 +355,7 @@ impl Coordinator {
                     Ok(Ok(stream)) => stream,
                     _ => return,
                 };
+                drop(handshake_permit);
                 let Some(cert) = tls
                     .get_ref()
                     .1
@@ -305,6 +381,24 @@ impl Coordinator {
                     .await;
             });
         }
+    }
+
+    fn try_acquire_handshake(
+        counts: &Arc<StdMutex<HashMap<IpAddr, usize>>>,
+        ip: IpAddr,
+    ) -> Option<HandshakePermit> {
+        let mut guard = counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let count = guard.entry(ip).or_default();
+        if *count >= MAX_HANDSHAKES_PER_IP {
+            return None;
+        }
+        *count += 1;
+        Some(HandshakePermit {
+            counts: Arc::clone(counts),
+            ip,
+        })
     }
 
     async fn gossip_loop(self: Arc<Self>) -> Result<()> {
@@ -582,8 +676,10 @@ impl Coordinator {
         inner.votes.clear();
         inner.election_started = None;
         inner.election_eligible_at = None;
-        inner.alert_state.clear();
-        inner.last_alert.clear();
+        inner.incidents.clear();
+        inner.proxy_was_down = false;
+        inner.proxy_down_since = None;
+        inner.proxy_last_notified = None;
         self.persist_election(inner)?;
         self.is_leader.store(true, Ordering::Release);
         info!(node = %self.config.node_name, term, "became leader");
@@ -613,6 +709,7 @@ impl Coordinator {
                     inner.proxies = proxies;
                     inner.proxy_api_ok = true;
                     inner.proxy_updated_at = Some(Instant::now());
+                    inner.proxy_failures = 0;
                     for definition in &self.config.nodes {
                         for tunnel in &definition.tunnels {
                             let key = format!("{}:{}", definition.key, tunnel.label);
@@ -628,7 +725,9 @@ impl Coordinator {
                 }
                 Err(error) => {
                     warn!(error = %error, "proxy API poll failed");
-                    self.inner.write().await.proxy_api_ok = false;
+                    let mut inner = self.inner.write().await;
+                    inner.proxy_api_ok = false;
+                    inner.proxy_failures = inner.proxy_failures.saturating_add(1);
                 }
             }
         }
@@ -725,80 +824,94 @@ impl Coordinator {
                     .map(|since| now.duration_since(since) > Duration::from_secs(30))
                     .unwrap_or(false);
                 let mut events = Vec::new();
-                for definition in &self.config.nodes {
-                    let runtime = inner.nodes.get(&definition.key);
-                    let heartbeat = runtime.and_then(|runtime| runtime.heartbeat.as_ref());
-                    let stale = runtime
-                        .and_then(|runtime| runtime.last_seen)
-                        .map(|seen| {
-                            now.duration_since(seen)
-                                > Duration::from_secs(self.config.stale_after_secs)
-                        })
-                        .unwrap_or(true);
-                    let worker_down = heartbeat.is_none() || stale;
-                    let remnanode_down = heartbeat
-                        .map(|heartbeat| !heartbeat.remnanode)
-                        .unwrap_or(true);
-                    let front_proxy_down = heartbeat
-                        .map(|heartbeat| !heartbeat.front_proxy)
-                        .unwrap_or(true);
-                    let tunnels = definition
-                        .tunnels
-                        .iter()
-                        .map(|tunnel| {
-                            let state = self.tunnel_state(definition, tunnel, &inner);
-                            let confirmed_down = state == HealthState::Down
-                                && inner
-                                    .tunnel_down_counts
-                                    .get(&format!("{}:{}", definition.key, tunnel.label))
-                                    .copied()
-                                    .unwrap_or(0)
-                                    >= 2;
-                            (tunnel.label.clone(), confirmed_down)
-                        })
-                        .collect::<Vec<_>>();
-                    if alerting_enabled {
-                        let mut previous = inner
-                            .alert_state
-                            .get(&definition.key)
-                            .cloned()
-                            .unwrap_or_default();
-                        collect_transition(
-                            definition,
-                            "worker",
+                if alerting_enabled {
+                    for definition in &self.config.nodes {
+                        let runtime = inner.nodes.get(&definition.key);
+                        let heartbeat = runtime.and_then(|runtime| runtime.heartbeat.as_ref());
+                        let stale = runtime
+                            .and_then(|runtime| runtime.last_seen)
+                            .map(|seen| {
+                                now.duration_since(seen)
+                                    > Duration::from_secs(self.config.stale_after_secs)
+                            })
+                            .unwrap_or(true);
+                        let worker_down = heartbeat.is_none() || stale;
+                        let tunnels = if worker_down {
+                            HashMap::new()
+                        } else {
+                            definition
+                                .tunnels
+                                .iter()
+                                .map(|tunnel| {
+                                    let state = self.tunnel_state(definition, tunnel, &inner);
+                                    let confirmed_down = state == HealthState::Down
+                                        && inner
+                                            .tunnel_down_counts
+                                            .get(&format!("{}:{}", definition.key, tunnel.label))
+                                            .copied()
+                                            .unwrap_or(0)
+                                            >= 2;
+                                    (tunnel.label.clone(), confirmed_down)
+                                })
+                                .collect()
+                        };
+                        let current = AlertState {
                             worker_down,
-                            &mut previous.worker_down,
-                            &mut inner.last_alert,
-                            &mut events,
-                        );
-                        collect_transition(
-                            definition,
-                            "remnanode",
-                            remnanode_down,
-                            &mut previous.remnanode_down,
-                            &mut inner.last_alert,
-                            &mut events,
-                        );
-                        collect_transition(
-                            definition,
-                            "front proxy",
-                            front_proxy_down,
-                            &mut previous.front_proxy_down,
-                            &mut inner.last_alert,
-                            &mut events,
-                        );
-                        for (label, down) in tunnels {
-                            let was_down = previous.tunnels.entry(label.clone()).or_insert(false);
-                            collect_transition(
-                                definition,
-                                &format!("{label} tunnel"),
-                                down,
-                                was_down,
-                                &mut inner.last_alert,
-                                &mut events,
-                            );
+                            remnanode_down: !worker_down
+                                && heartbeat.is_some_and(|heartbeat| !heartbeat.remnanode),
+                            front_proxy_down: !worker_down
+                                && heartbeat.is_some_and(|heartbeat| !heartbeat.front_proxy),
+                            tunnels,
+                        };
+                        let record = inner.incidents.entry(definition.key.clone()).or_default();
+                        if let Some(event) = update_incident(definition, record, current, now) {
+                            events.push(event);
                         }
-                        inner.alert_state.insert(definition.key.clone(), previous);
+                    }
+
+                    let proxy_down = inner.proxy_failures >= 2
+                        && inner
+                            .proxy_updated_at
+                            .map(|updated| updated.elapsed() > Duration::from_secs(120))
+                            .unwrap_or(true);
+                    if proxy_down != inner.proxy_was_down {
+                        if proxy_down {
+                            inner.proxy_down_since = Some(now);
+                        }
+                        let throttle_ready = inner
+                            .proxy_last_notified
+                            .map(|last| now.duration_since(last) >= Duration::from_secs(300))
+                            .unwrap_or(true);
+                        if throttle_ready || !proxy_down {
+                            if proxy_down {
+                                events.push(
+                                    "⚠️ Proxy API: health data unavailable; tunnel checks are unknown."
+                                        .to_string(),
+                                );
+                            } else {
+                                events.push("✅ Proxy API recovered.".to_string());
+                            }
+                            inner.proxy_last_notified = Some(now);
+                        }
+                        inner.proxy_was_down = proxy_down;
+                        if !proxy_down {
+                            inner.proxy_down_since = None;
+                        }
+                    } else if proxy_down {
+                        let reminder = inner.proxy_down_since.is_some_and(|since| {
+                            now.duration_since(since) >= Duration::from_secs(1800)
+                        });
+                        let throttle_ready = inner
+                            .proxy_last_notified
+                            .map(|last| now.duration_since(last) >= Duration::from_secs(300))
+                            .unwrap_or(true);
+                        if reminder && throttle_ready {
+                            events.push(
+                                "⚠️ Proxy API still unavailable; tunnel checks remain unknown."
+                                    .to_string(),
+                            );
+                            inner.proxy_last_notified = Some(now);
+                        }
                     }
                 }
                 let expired = inner
@@ -968,18 +1081,15 @@ impl Coordinator {
             .unwrap_or("")
             .to_ascii_lowercase();
         let chat_id = message.chat.id;
+        let user_id = message.from.as_ref().map(|user| user.id);
         {
             let mut inner = self.inner.write().await;
             let now = Instant::now();
-            if inner
-                .chat_last_command
-                .get(&chat_id)
-                .map(|last| now.duration_since(*last) < Duration::from_secs(1))
-                .unwrap_or(false)
-            {
+            if !command_admission_allowed(&inner, chat_id, now) {
                 return Ok(());
             }
             inner.chat_last_command.insert(chat_id, now);
+            inner.last_command_global = Some(now);
         }
         match command.as_str() {
             "/start" => {
@@ -992,10 +1102,16 @@ impl Coordinator {
             }
             "/ping" => self.telegram.send_message(chat_id, "🏓 Pong!").await,
             "/status" => {
+                if !authorized_command(&self.config, user_id, chat_id) {
+                    return self
+                        .telegram
+                        .send_message(chat_id, "Status is restricted to authorized users.")
+                        .await;
+                }
                 let status = self.status_text().await;
                 self.telegram.send_message(chat_id, &status).await
             }
-            "/speedtest" => self.handle_speedtest(chat_id, text).await,
+            "/speedtest" => self.handle_speedtest(chat_id, user_id, text).await,
             _ => self
                 .telegram
                 .send_message(chat_id, "Unknown command. Use /start to see available commands.")
@@ -1003,11 +1119,11 @@ impl Coordinator {
         }
     }
 
-    async fn handle_speedtest(&self, chat_id: i64, text: &str) -> Result<()> {
-        if !self.config.authorized_chat_ids.contains(&chat_id) {
+    async fn handle_speedtest(&self, chat_id: i64, user_id: Option<i64>, text: &str) -> Result<()> {
+        if !authorized_command(&self.config, user_id, chat_id) {
             return self
                 .telegram
-                .send_message(chat_id, "Speedtest is restricted to authorized chats.")
+                .send_message(chat_id, "Speedtest is restricted to authorized users.")
                 .await;
         }
         let argument = text.split_whitespace().nth(1);
@@ -1191,7 +1307,12 @@ impl Coordinator {
             if !self.is_leader.load(Ordering::Acquire) {
                 continue;
             }
+            let mut failures = Vec::new();
+            let mut completed = 0;
             for definition in &self.config.nodes {
+                if !self.is_leader.load(Ordering::Acquire) {
+                    break;
+                }
                 let Ok(permit) = timeout(
                     Duration::from_secs(300),
                     self.speedtest_slots.clone().acquire_owned(),
@@ -1200,10 +1321,30 @@ impl Coordinator {
                 .context("nightly Speedtest slot")?
                 else {
                     warn!(node = %definition.key, "nightly Speedtest slot busy");
+                    failures.push(format!("{}: slot busy", definition.key));
                     continue;
                 };
                 if let Ok(receiver) = self.queue_speedtest(&definition.key, permit).await {
-                    let _ = timeout(Duration::from_secs(220), receiver).await;
+                    match timeout(Duration::from_secs(220), receiver).await {
+                        Ok(Ok(Ok(_))) => completed += 1,
+                        Ok(Ok(Err(error))) => failures.push(format!("{}: {error}", definition.key)),
+                        Ok(Err(_)) => failures.push(format!("{}: waiter closed", definition.key)),
+                        Err(_) => failures.push(format!("{}: timed out", definition.key)),
+                    }
+                }
+            }
+            if !failures.is_empty() && self.is_leader.load(Ordering::Acquire) {
+                let message = format!(
+                    "⚠️ Nightly Speedtest: {completed}/{} completed; failures — {}.",
+                    self.config.nodes.len(),
+                    failures.join("; ")
+                );
+                if let Err(error) = self
+                    .telegram
+                    .send_message(self.config.alert_chat_id, &message)
+                    .await
+                {
+                    warn!(error = %error, "nightly Speedtest alert delivery failed");
                 }
             }
         }
@@ -1355,36 +1496,79 @@ fn has_quorum(alive: usize, total: usize) -> bool {
     total > 0 && alive > total / 2
 }
 
-fn collect_transition(
+fn update_incident(
     definition: &NodeDefinition,
-    check: &str,
-    down: bool,
-    previous: &mut bool,
-    last_alert: &mut HashMap<String, Instant>,
-    events: &mut Vec<String>,
-) {
-    if down == *previous {
-        return;
+    record: &mut IncidentRecord,
+    current: AlertState,
+    now: Instant,
+) -> Option<String> {
+    let previous_down = record.state.down_checks();
+    let current_down = current.down_checks();
+    let recovered = previous_down
+        .iter()
+        .filter(|check| !current_down.contains(check))
+        .cloned()
+        .collect::<Vec<_>>();
+    let newly_down = current_down
+        .iter()
+        .filter(|check| !previous_down.contains(check))
+        .count();
+    let was_down = record.state.any_down();
+    let is_down = current.any_down();
+    let new_incident = is_down && !was_down;
+    let recovered_all = was_down && !is_down;
+
+    if is_down && new_incident {
+        record.started_at = Some(now);
+    } else if !is_down {
+        record.started_at = None;
     }
-    let key = format!("{}:{check}", definition.key);
-    let now = Instant::now();
-    if down
-        && last_alert
-            .get(&key)
-            .map(|last| now.duration_since(*last) < Duration::from_secs(300))
-            .unwrap_or(false)
-    {
-        *previous = down;
-        return;
+
+    let reminder = is_down
+        && record
+            .started_at
+            .is_some_and(|since| now.duration_since(since) >= Duration::from_secs(1800));
+    let throttle_ready = record
+        .last_notified
+        .map(|last| now.duration_since(last) >= Duration::from_secs(300))
+        .unwrap_or(true);
+    let transitioned = new_incident || newly_down > 0 || !recovered.is_empty();
+    let notify = recovered_all || (transitioned && throttle_ready) || (reminder && throttle_ready);
+
+    record.state = current;
+    if !notify {
+        return None;
     }
-    last_alert.insert(key, now);
-    *previous = down;
-    let status = if down { "down" } else { "recovered" };
-    let icon = if down { "⚠️" } else { "✅" };
-    events.push(format!(
-        "{icon} {} ({}): {check} {status}.",
-        definition.name, definition.ip
-    ));
+    record.last_notified = Some(now);
+    if !is_down {
+        return Some(format!(
+            "✅ {} ({}) recovered: {}.",
+            definition.name,
+            definition.ip,
+            recovered.join(", ")
+        ));
+    }
+    let checks = current_down.join(", ");
+    if new_incident {
+        Some(format!(
+            "⚠️ {} ({}): down — {}.",
+            definition.name, definition.ip, checks
+        ))
+    } else if reminder {
+        let minutes = record
+            .started_at
+            .map(|since| now.duration_since(since).as_secs() / 60)
+            .unwrap_or(0);
+        Some(format!(
+            "⚠️ {} ({}): still down for {minutes}m — {}.",
+            definition.name, definition.ip, checks
+        ))
+    } else {
+        Some(format!(
+            "⚠️ {} ({}): incident updated — {}.",
+            definition.name, definition.ip, checks
+        ))
+    }
 }
 
 async fn accept_gossip(
@@ -1419,6 +1603,7 @@ async fn accept_gossip(
         || gossip.telegram_offset < 0
         || gossip.telegram_offset > i64::MAX / 2
         || gossip.timestamp.abs_diff(now_timestamp()) > 300
+        || !plausible_term(gossip.term)
     {
         return error_response(StatusCode::FORBIDDEN, "invalid gossip");
     }
@@ -1447,14 +1632,17 @@ async fn accept_gossip(
             speedtest_daily_count: gossip.speedtest_daily_count,
         },
     );
+    let direct_leader = gossip.leader.as_deref() == Some(gossip.node.as_str()) && valid_leader;
     let previous_quota_day = inner.speedtest_day;
     let previous_quota_count = inner.speedtest_daily_count;
-    if apply_quota_report(
-        &mut inner,
-        gossip.speedtest_day,
-        gossip.speedtest_daily_count,
-        shared.config.speedtest_daily_limit,
-    ) {
+    if direct_leader
+        && apply_quota_report(
+            &mut inner,
+            gossip.speedtest_day,
+            gossip.speedtest_daily_count,
+            shared.config.speedtest_daily_limit,
+        )
+    {
         if let Err(error) = shared.persist_election(&inner) {
             inner.speedtest_day = previous_quota_day;
             inner.speedtest_daily_count = previous_quota_count;
@@ -1466,7 +1654,6 @@ async fn accept_gossip(
         }
     }
 
-    let direct_leader = gossip.leader.as_deref() == Some(gossip.node.as_str()) && valid_leader;
     if direct_leader {
         if inner.leader.as_deref() == Some(shared.config.node_name.as_str()) {
             return error_response(StatusCode::CONFLICT, "different leader in same term");
@@ -1523,8 +1710,8 @@ async fn accept_vote(
     {
         return error_response(StatusCode::FORBIDDEN, "candidate identity mismatch");
     }
-    if request.timestamp.abs_diff(now_timestamp()) > 300 {
-        return error_response(StatusCode::FORBIDDEN, "invalid vote timestamp");
+    if request.timestamp.abs_diff(now_timestamp()) > 300 || !plausible_term(request.term) {
+        return error_response(StatusCode::FORBIDDEN, "invalid vote timestamp or term");
     }
     let mut inner = shared.inner.write().await;
     if request.term < inner.term {
@@ -1589,10 +1776,15 @@ async fn ingest(
         || heartbeat.timestamp.abs_diff(now_timestamp()) > 300
         || !heartbeat.cpu_percent.is_finite()
         || !(0.0..=100.0).contains(&heartbeat.cpu_percent)
-        || heartbeat.ram_total_bytes == 0
         || heartbeat.ram_used_bytes > heartbeat.ram_total_bytes
-        || heartbeat.disk_total_bytes == 0
         || heartbeat.disk_used_bytes > heartbeat.disk_total_bytes
+        || heartbeat.metrics_available
+            && (heartbeat.ram_total_bytes == 0 || heartbeat.disk_total_bytes == 0)
+        || !heartbeat.metrics_available
+            && (heartbeat.ram_used_bytes != 0
+                || heartbeat.ram_total_bytes != 0
+                || heartbeat.disk_used_bytes != 0
+                || heartbeat.disk_total_bytes != 0)
     {
         return error_response(StatusCode::FORBIDDEN, "invalid heartbeat");
     }
@@ -1723,6 +1915,29 @@ fn peer_request_allowed(requests: &mut VecDeque<Instant>, now: Instant) -> bool 
     true
 }
 
+fn authorized_command(config: &Config, user_id: Option<i64>, chat_id: i64) -> bool {
+    config.authorized_chat_ids.contains(&chat_id)
+        && user_id.is_some_and(|id| config.authorized_user_ids.contains(&id))
+}
+
+fn command_admission_allowed(inner: &Inner, chat_id: i64, now: Instant) -> bool {
+    if inner
+        .last_command_global
+        .is_some_and(|last| now.duration_since(last) < COMMAND_GLOBAL_INTERVAL)
+    {
+        return false;
+    }
+    if inner
+        .chat_last_command
+        .get(&chat_id)
+        .is_some_and(|last| now.duration_since(*last) < Duration::from_secs(1))
+    {
+        return false;
+    }
+    inner.chat_last_command.contains_key(&chat_id)
+        || inner.chat_last_command.len() < MAX_COMMAND_CHATS
+}
+
 fn node_identity_matches(
     definition: &NodeDefinition,
     addr: &SocketAddr,
@@ -1775,6 +1990,11 @@ fn leader_lease_valid(seen_at: Option<i64>, now: i64) -> bool {
     seen_at
         .map(|seen| seen <= now + 300 && now.saturating_sub(seen) < LEADER_LEASE.as_secs() as i64)
         .unwrap_or(false)
+}
+
+fn plausible_term(term: u64) -> bool {
+    let now = now_timestamp().max(0) as u64;
+    term <= now.saturating_add(300)
 }
 
 fn current_msk_day() -> i64 {
@@ -1942,5 +2162,103 @@ mod tests {
     fn ipv4_mapped_ipv6_is_normalized() {
         let mapped = std::net::IpAddr::V6("::ffff:10.8.0.6".parse().expect("ipv6"));
         assert_eq!(normalize_ip(mapped).to_string(), "10.8.0.6");
+    }
+
+    #[test]
+    fn privileged_commands_require_both_chat_and_user() {
+        let mut config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        config.authorized_chat_ids = vec![-100123];
+        config.authorized_user_ids = vec![42];
+        assert!(authorized_command(&config, Some(42), -100123));
+        assert!(!authorized_command(&config, Some(43), -100123));
+        assert!(!authorized_command(&config, None, -100123));
+        assert!(!authorized_command(&config, Some(42), -100124));
+    }
+
+    #[test]
+    fn command_admission_is_globally_and_per_chat_bounded() {
+        let now = Instant::now();
+        let mut inner = Inner::default();
+        assert!(command_admission_allowed(&inner, 1, now));
+        inner.chat_last_command.insert(1, now);
+        inner.last_command_global = Some(now);
+        assert!(!command_admission_allowed(&inner, 2, now));
+        assert!(command_admission_allowed(
+            &inner,
+            2,
+            now + Duration::from_millis(251)
+        ));
+        inner.last_command_global = None;
+        assert!(!command_admission_allowed(
+            &inner,
+            1,
+            now + Duration::from_millis(251)
+        ));
+        assert!(command_admission_allowed(
+            &inner,
+            1,
+            now + Duration::from_secs(1)
+        ));
+    }
+
+    #[test]
+    fn flapping_incident_is_throttled_but_never_lost() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let down = AlertState {
+            worker_down: true,
+            ..AlertState::default()
+        };
+        assert!(update_incident(definition, &mut record, down.clone(), now).is_some());
+        assert!(update_incident(
+            definition,
+            &mut record,
+            AlertState::default(),
+            now + Duration::from_secs(1)
+        )
+        .is_some());
+        assert!(update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(2)
+        )
+        .is_none());
+        let reminder = update_incident(
+            definition,
+            &mut record,
+            down,
+            now + Duration::from_secs(1802),
+        )
+        .expect("persistent incident reminder");
+        assert!(reminder.contains("still down"));
+    }
+
+    #[test]
+    fn far_future_terms_are_rejected() {
+        let now = now_timestamp().max(0) as u64;
+        assert!(plausible_term(now));
+        assert!(plausible_term(now + 300));
+        assert!(!plausible_term(now + 301));
+        assert!(!plausible_term(u64::MAX));
+    }
+
+    #[test]
+    fn handshake_limit_is_per_source_and_released() {
+        let counts = Arc::new(StdMutex::new(HashMap::new()));
+        let ip = "10.8.0.1".parse().expect("ip");
+        let permits = (0..MAX_HANDSHAKES_PER_IP)
+            .map(|_| Coordinator::try_acquire_handshake(&counts, ip).expect("handshake slot"))
+            .collect::<Vec<_>>();
+        assert!(Coordinator::try_acquire_handshake(&counts, ip).is_none());
+        assert!(
+            Coordinator::try_acquire_handshake(&counts, "10.8.0.2".parse().expect("ip")).is_some()
+        );
+        drop(permits);
+        assert!(Coordinator::try_acquire_handshake(&counts, ip).is_some());
     }
 }

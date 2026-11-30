@@ -30,32 +30,87 @@ Unit `deploy/stopco-worker-worker.service` включает:
 
 Credentials загружаются через `LoadCredential`. Config и credentials имеют владельца `stopco-worker` и права `0600`.
 
-## Rollout
+## Требования к хосту
 
-При обновлении протокола gossip или commands останавливайте все workers на время замены файлов. Смешивать несовместимые версии в одном mesh небезопасно.
+- Linux x86-64 и systemd;
+- root-доступ для установки;
+- OpenSSL 3, curl и readelf;
+- WireGuard `/32` для ноды;
+- исходящий HTTPS к GitHub, Telegram и Xray Checker API;
+- синхронизированные часы, предпочтительно через chrony или systemd-timesyncd.
 
-```bash
-# На каждой ноде
-sudo systemctl stop stopco-worker
+## Установка шаг за шагом
 
-# Установка подписанного binary
-sudo ./deploy/install.sh worker \
-  ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
+1. Скачайте binary, подпись и исходники release:
+
+   ```bash
+   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker
+   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker.sig
+   git clone https://github.com/cryals/stopco-worker.git
+   cd stopco-worker
+   git checkout "$(git describe --tags --abbrev=0)"
+   ```
+
+2. Проверьте подпись:
+
+   ```bash
+   openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
+     -in stopco-worker -sigfile stopco-worker.sig
+   ```
+
+3. Подготовьте `config.toml` из `deploy/config.example.toml`. Заполните node key/IP, WireGuard IP, fingerprints, chat/user IDs и `public_api_url`. Для автообновления оставьте:
+
+   ```toml
+   [updates]
+   enabled = true
+   ```
+
+4. Подготовьте каталог credentials с `ca.pem`, `client-cert.pem`, `client-key.pem`, `server-cert.pem`, `server-key.pem` и `telegram-token`. Права на ключи и token должны быть `0600`.
+
+5. Запустите installer:
+
+   ```bash
+   sudo ./deploy/install.sh worker \
+     ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
+   ```
+
+6. Installer проверит подпись, версию и ELF architecture, сохранит предыдущие binary/config/unit, установит worker, update service и timer. После restart он проверит `systemctl is-active` и mTLS `/health`. При ошибке выполнит откат.
+
+7. Проверьте timer и сервис:
+
+   ```bash
+   systemctl list-timers stopco-worker-update.timer
+   systemctl status stopco-worker --no-pager
+   journalctl -u stopco-worker -n 50 --no-pager
+   ```
+
+8. Повторите установку на остальных нодах. При обновлении gossip/commands протокола сначала остановите всех workers, затем обновите их и запустите вместе. Не смешивайте несовместимые версии.
+
+## Отключение автообновления
+
+```toml
+[updates]
+enabled = false
 ```
 
-Installer сам перезапускает сервис. После запуска всех нод дождитесь нового leader term и проверьте `/status`.
+```bash
+sudo systemctl restart stopco-worker
+```
+
+Timer может оставаться enabled: oneshot service прочитает конфиг и завершится без сети и изменений.
 
 ## Откат
 
-Перед обновлением сохраните:
+Installer и updater хранят `/usr/local/bin/stopco-worker.previous`. Для ручного отката:
 
 ```bash
-sudo cp -a /usr/local/bin/stopco-worker /root/stopco-worker.previous
-sudo cp -a /etc/systemd/system/stopco-worker.service /root/stopco-worker.service.previous
-sudo cp -a /etc/stopco-worker /root/stopco-worker-config.previous
+sudo systemctl stop stopco-worker
+sudo install -m 0755 /usr/local/bin/stopco-worker.previous /usr/local/bin/stopco-worker
+sudo systemctl start stopco-worker
+systemctl is-active stopco-worker
 ```
 
-Для отката восстановите файлы, выполните `systemctl daemon-reload` и перезапустите сервис. Election state можно оставить: более высокий term безопаснее старого.
+Election state можно оставить.
 
 ## Проверка mesh
 

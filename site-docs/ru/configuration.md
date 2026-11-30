@@ -13,7 +13,8 @@
 | `listen_addr` | `IP:port` | Должен использовать локальный WireGuard IP |
 | `public_api_url` | HTTPS URL | Xray Checker API |
 | `alert_chat_id` | integer | Чат для transition alerts |
-| `authorized_chat_ids` | integer array | Чаты с правом forced Speedtest |
+| `authorized_chat_ids` | integer array | Разрешённые чаты для `/status` и `/speedtest` |
+| `authorized_user_ids` | integer array | Пользователи с правом `/status` и `/speedtest`; в группе проверяется отдельно |
 | `speedtest_daily_limit` | integer | Глобальная квота на московский день |
 | `state_dir` | path | Каталог election state и последнего Speedtest |
 | `heartbeat_interval_secs` | integer | Интервал heartbeat, минимум 5 секунд |
@@ -58,7 +59,22 @@ binary = "/usr/local/bin/speedtest"
 nightly_msk = true
 ```
 
-Ночные тесты идут последовательно в 00:00 Europe/Moscow. Forced-тест расходует общую дневную квоту только после успешного помещения команды в очередь.
+Ночные тесты идут последовательно в 00:00 Europe/Moscow. Forced-тест расходует общую дневную квоту только после успешного помещения команды в очередь. Если один из ночных тестов не завершился, лидер отправляет одну сводку со списком нод и ошибок.
+
+## Автообновление
+
+```toml
+[updates]
+enabled = true
+```
+
+При `enabled = true` systemd timer запускает `stopco-worker update` в 05:00 Europe/Moscow. Каждая нода добавляет собственный jitter от 0 до 14 минут, поэтому mesh не перезапускается одновременно. Updater скачивает только стабильный release `cryals/stopco-worker`, проверяет Ed25519-подпись и версию, сохраняет предыдущий binary, перезапускает сервис и проверяет mTLS `/health`. При ошибке предыдущая версия восстанавливается автоматически.
+
+При `enabled = false` timer завершается без сети и без изменений. Сам worker остаётся unprivileged; root-права нужны только отдельному oneshot updater.
+
+## Алерты
+
+Лидер отправляет одну сводку на ноду при начале инцидента, одну при восстановлении и напоминание раз в 30 минут, пока проблема активна. Короткие переходы throttled на 5 минут, но постоянный outage не теряется: напоминание всё равно придёт. Недоступность Proxy API считается отдельным инцидентом. Telegram transport ограничен одним сообщением в секунду и 20 сообщениями в минуту на чат; `retry_after` учитывается.
 
 ## Валидация
 
@@ -68,7 +84,7 @@ nightly_msk = true
 - наличие локальной ноды;
 - HTTPS для coordinator и public API;
 - совпадение `listen_addr` с локальным WireGuard IP;
-- непустой список authorized chats;
+- непустые списки authorized chats и authorized users;
 - положительные heartbeat и stale intervals;
 - положительную дневную квоту Speedtest.
 

@@ -2,7 +2,7 @@
 
 ## Русский
 
-Stopco Worker предназначен для доверенной WireGuard mesh-сети. Публичный Telegram-бот возвращает только статус и не предоставляет доступ к внутреннему API.
+Stopco Worker предназначен для доверенной WireGuard mesh-сети. Consensus устойчив к отказам узлов, но не к Byzantine peer. Публичный Telegram-бот возвращает health/status только авторизованным пользователям и не предоставляет доступа к внутреннему API.
 
 Поддерживаются версии из последнего minor release. Обновления безопасности публикуются в новом patch release.
 
@@ -20,7 +20,7 @@ Stopco Worker предназначен для доверенной WireGuard mes
 
 ## English
 
-Stopco Worker is designed for a trusted WireGuard mesh. The public Telegram bot exposes status only and does not provide access to the internal API.
+Stopco Worker is designed for a trusted WireGuard mesh. Consensus tolerates node failures but not Byzantine peers. The public Telegram bot exposes health/status only to authorized users and does not provide access to the internal API.
 
 Security fixes are released for the latest minor version line.
 

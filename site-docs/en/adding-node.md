@@ -305,7 +305,7 @@ Expected response: `ok`. A request without a client certificate must fail with a
 
 ### Telegram
 
-In an authorized chat, send:
+From an allowed chat, as an authorized user, send:
 
 ```text
 /status

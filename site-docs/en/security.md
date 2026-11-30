@@ -1,6 +1,6 @@
 # Security
 
-Worker is designed for a network of trusted peers within WireGuard. The public Telegram bot is a separate surface and does not provide access to the internal API.
+Worker is designed for a network of trusted peers inside WireGuard. Consensus tolerates node failures, not Byzantine behavior: a compromised peer can interfere with leader election. The public Telegram bot is a separate surface and does not provide access to the internal API.
 
 ## Threat model
 
@@ -32,10 +32,12 @@ A CA-valid certificate alone is not enough to impersonate another node.
 - Indirect gossip includes the timestamp of the last direct heartbeat and does not refresh the lease.
 - Commands and results include the term.
 - The local agent rejects commands from another or an outdated term.
+- Gossip and votes with a term more than 300 seconds ahead of the current clock are rejected.
+- Speedtest quota reports are accepted only from direct leader gossip.
 
 ## Telegram
 
-`/start`, `/ping`, and `/status` are public. Forced `/speedtest` requires membership in `authorized_chat_ids`.
+`/start` and `/ping` are public. `/status` and `/speedtest` require both an allowed chat ID and user ID. An authorized group chat does not grant command access to every member.
 
 Abuse controls:
 
@@ -44,7 +46,10 @@ Abuse controls:
 - one concurrent Speedtest;
 - quota persisted in election state and replicated through gossip;
 - Telegram queue limited to 64 messages and 8 concurrent tasks;
-- polling backs off without advancing the offset when the queue is full.
+- polling backs off without advancing the offset when the queue is full;
+- transport limited to one message per second and 20 per minute per chat, with bounded chat state;
+- commands limited globally to four per second with a one-second per-chat cooldown;
+- HTTP 429 responses respect `retry_after`.
 
 ## Secrets
 
@@ -70,7 +75,10 @@ The following must remain outside the repository:
 - Write permission is granted only to the separate release job.
 - CI runs `cargo audit` and `cargo deny`.
 - Release binaries and tarballs are signed with Ed25519.
-- The installer verifies the signature before changing the system.
+- The installer verifies the signature, version, and x86-64 ELF format before changing the system.
+- The installer preserves the previous binary/config/unit and rolls back after a failed health check.
+- The root updater uses a pinned public key, restricted GitHub redirects, and strict size limits.
+- The `main` branch requires pull requests, review, and CI checks; Actions are restricted to the workflows used here.
 
 ## Reporting a vulnerability
 

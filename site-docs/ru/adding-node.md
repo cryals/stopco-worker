@@ -305,7 +305,7 @@ curl --cacert /etc/stopco-worker/credentials/ca.pem \
 
 ### Telegram
 
-В авторизованном чате отправьте:
+Из разрешённого чата авторизованным пользователем отправьте:
 
 ```text
 /status

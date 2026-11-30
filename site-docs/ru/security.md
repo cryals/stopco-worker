@@ -1,6 +1,6 @@
 # Безопасность
 
-Worker предназначен для сети с доверенными peers внутри WireGuard. Публичный Telegram-бот работает как отдельная поверхность и не даёт доступа к внутреннему API.
+Worker предназначен для сети с доверенными peers внутри WireGuard. Consensus устойчив к отказам узлов, но не к Byzantine поведению: скомпрометированный peer может мешать выборам лидера. Публичный Telegram-бот работает как отдельная поверхность и не даёт доступа к внутреннему API.
 
 ## Модель угроз
 
@@ -32,10 +32,12 @@ Worker предназначен для сети с доверенными peers 
 - Indirect gossip содержит timestamp последнего прямого heartbeat и не продлевает lease.
 - Commands и results содержат term.
 - Local agent отклоняет команду чужого или устаревшего term.
+- Gossip и vote с term выше текущего времени более чем на 300 секунд отклоняются.
+- Speedtest quota принимается только от direct leader gossip.
 
 ## Telegram
 
-Публичны `/start`, `/ping` и `/status`. Forced `/speedtest` требует `authorized_chat_ids`.
+Публичны `/start` и `/ping`. `/status` и `/speedtest` требуют одновременно разрешённого chat ID и user ID. В группе один авторизованный чат не даёт права остальным участникам.
 
 Защита от злоупотреблений:
 
@@ -44,7 +46,10 @@ Worker предназначен для сети с доверенными peers 
 - один одновременный Speedtest;
 - quota сохраняется в election state и реплицируется gossip;
 - Telegram queue ограничена 64 сообщениями и 8 concurrent tasks;
-- при переполнении polling делает backoff и не двигает offset.
+- при переполнении polling делает backoff и не двигает offset;
+- transport: 1 сообщение в секунду, 20 в минуту на чат, bounded chat state;
+- команды: общий лимит 4 в секунду и per-chat cooldown 1 секунду;
+- HTTP 429 учитывает `retry_after`.
 
 ## Секреты
 
@@ -70,7 +75,10 @@ Worker предназначен для сети с доверенными peers 
 - Write permission выдаётся отдельному release job.
 - CI запускает `cargo audit` и `cargo deny`.
 - Release binary и tarball подписываются Ed25519.
-- Installer проверяет подпись до изменения системы.
+- Installer проверяет подпись, версию и x86-64 ELF до изменения системы.
+- Installer сохраняет предыдущий binary/config/unit и откатывает их при failed health check.
+- Root updater использует pinned public key, ограниченные GitHub redirects и size limits.
+- Ветка `main` защищена обязательными PR, review и CI checks; Actions ограничены списком используемых workflows.
 
 ## Сообщение об уязвимости
 

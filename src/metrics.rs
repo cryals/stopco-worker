@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
 use std::{fs, time::Duration};
-use tokio::{process::Command, time::sleep};
+use tokio::{
+    process::Command,
+    time::{sleep, timeout},
+};
 
 #[derive(Debug, Clone)]
 pub struct Metrics {
@@ -81,11 +84,16 @@ fn parse_kib(value: &str) -> u64 {
 }
 
 async fn read_disk() -> Result<(u64, u64)> {
-    let output = Command::new("df")
-        .args(["-B1", "--output=used,size", "/"])
-        .output()
-        .await
-        .context("run df")?;
+    let output = timeout(
+        Duration::from_secs(3),
+        Command::new("df")
+            .args(["-B1", "--output=used,size", "/"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("df timed out")?
+    .context("run df")?;
     if !output.status.success() {
         anyhow::bail!("df failed: {}", String::from_utf8_lossy(&output.stderr));
     }

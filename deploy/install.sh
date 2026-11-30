@@ -8,6 +8,49 @@ CREDS="${4:-}"
 SIGNATURE="${5:-}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PUBLIC_KEY="$SCRIPT_DIR/release-signing.pub"
+TMP_DIR=""
+INSTALL_IN_PROGRESS=false
+ROLLBACK_FAILED=false
+
+on_error() {
+  local status=$?
+  if [[ "$INSTALL_IN_PROGRESS" == true ]]; then
+    INSTALL_IN_PROGRESS=false
+    rollback || true
+  fi
+  exit "$status"
+}
+trap on_error ERR
+
+cleanup() {
+  if [[ "$ROLLBACK_FAILED" != true && -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
+
+rollback() {
+  local failed=0
+  systemctl stop stopco-worker.service >/dev/null 2>&1 || true
+  if [[ -f "$TMP_DIR/stopco-worker.previous" ]]; then
+    install -m 0755 "$TMP_DIR/stopco-worker.previous" /usr/local/bin/stopco-worker || failed=1
+  fi
+  if [[ -d "$TMP_DIR/config.previous" ]]; then
+    rm -rf /etc/stopco-worker
+    cp -a "$TMP_DIR/config.previous" /etc/stopco-worker || failed=1
+  fi
+  if [[ -f "$TMP_DIR/unit.previous" ]]; then
+    install -m 0644 "$TMP_DIR/unit.previous" /etc/systemd/system/stopco-worker.service || failed=1
+  fi
+  systemctl daemon-reload || failed=1
+  systemctl restart stopco-worker.service || failed=1
+  if [[ "$failed" -ne 0 ]]; then
+    ROLLBACK_FAILED=true
+    echo "CRITICAL: installer rollback failed; backups preserved in $TMP_DIR." >&2
+    return 1
+  fi
+  echo "Installer rollback completed." >&2
+}
 
 if [[ "$ROLE" != "agent" && "$ROLE" != "coordinator" && "$ROLE" != "worker" ]]; then
   echo "Usage: $0 <agent|coordinator|worker> <binary> <config.toml> <credentials-dir> <signature>" >&2
@@ -22,35 +65,95 @@ for file in "$BINARY" "$CONFIG" "$SIGNATURE" "$PUBLIC_KEY"; do
 done
 [[ -d "$CREDS" ]] || { echo "Missing credentials directory: $CREDS" >&2; exit 1; }
 
-openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
-  -in "$BINARY" -sigfile "$SIGNATURE" >/dev/null
-
-if ! id stopco-worker >/dev/null 2>&1; then
-  useradd --system --home-dir /var/lib/stopco-worker --shell /usr/sbin/nologin stopco-worker
-fi
-
-install -d -m 0755 /usr/local/bin /etc/stopco-worker
-install -d -o stopco-worker -g stopco-worker -m 0700 \
-  /etc/stopco-worker/credentials /var/lib/stopco-worker
-chown -R stopco-worker:stopco-worker /var/lib/stopco-worker
-install -m 0755 "$BINARY" /usr/local/bin/stopco-worker
-install -o stopco-worker -g stopco-worker -m 0600 "$CONFIG" /etc/stopco-worker/config.toml
-
 required=(ca.pem client-cert.pem client-key.pem)
 if [[ "$ROLE" == "coordinator" || "$ROLE" == "worker" ]]; then
   required+=(server-cert.pem server-key.pem telegram-token)
 fi
 for file in "${required[@]}"; do
   [[ -f "$CREDS/$file" ]] || { echo "Missing credential: $CREDS/$file" >&2; exit 1; }
-  install -o stopco-worker -g stopco-worker -m 0600 "$CREDS/$file" "/etc/stopco-worker/credentials/$file"
 done
 
+openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
+  -in "$BINARY" -sigfile "$SIGNATURE" >/dev/null
+
+TMP_DIR="$(mktemp -d /usr/local/bin/.stopco-install.XXXXXX)"
+install -m 0755 "$BINARY" "$TMP_DIR/stopco-worker.new"
+candidate_version="$($TMP_DIR/stopco-worker.new --version)"
+if [[ ! "$candidate_version" =~ ^stopco-worker\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Invalid candidate version: $candidate_version" >&2
+  exit 1
+fi
+if ! readelf -h "$TMP_DIR/stopco-worker.new" | grep 'X86-64' >/dev/null; then
+  echo "Candidate is not a Linux x86-64 ELF binary" >&2
+  exit 1
+fi
+
+if ! id stopco-worker >/dev/null 2>&1; then
+  useradd --system --home-dir /var/lib/stopco-worker --shell /usr/sbin/nologin stopco-worker
+fi
+
+install -d -m 0755 /usr/local/bin /etc/stopco-worker /etc/systemd/system
+install -d -o stopco-worker -g stopco-worker -m 0700 \
+  /etc/stopco-worker/credentials /var/lib/stopco-worker
+chown -R stopco-worker:stopco-worker /var/lib/stopco-worker
+
+if [[ -d /etc/stopco-worker ]]; then
+  cp -a /etc/stopco-worker "$TMP_DIR/config.previous"
+fi
+if [[ -f /etc/systemd/system/stopco-worker.service ]]; then
+  cp -a /etc/systemd/system/stopco-worker.service "$TMP_DIR/unit.previous"
+fi
+if [[ -f /usr/local/bin/stopco-worker ]]; then
+  install -m 0755 /usr/local/bin/stopco-worker "$TMP_DIR/stopco-worker.previous"
+  install -m 0755 /usr/local/bin/stopco-worker /usr/local/bin/stopco-worker.previous
+fi
+
+INSTALL_IN_PROGRESS=true
+install -o stopco-worker -g stopco-worker -m 0600 "$CONFIG" /etc/stopco-worker/config.toml
+for file in "${required[@]}"; do
+  install -o stopco-worker -g stopco-worker -m 0600 "$CREDS/$file" "/etc/stopco-worker/credentials/$file"
+done
+install -m 0644 "$PUBLIC_KEY" /etc/stopco-worker/release-signing.pub
 install -m 0644 "$SCRIPT_DIR/stopco-worker-$ROLE.service" /etc/systemd/system/stopco-worker.service
-systemd-analyze verify /etc/systemd/system/stopco-worker.service
+install -m 0644 "$SCRIPT_DIR/stopco-worker-update.service" /etc/systemd/system/stopco-worker-update.service
+install -m 0644 "$SCRIPT_DIR/stopco-worker-update.timer" /etc/systemd/system/stopco-worker-update.timer
+systemd-analyze verify /etc/systemd/system/stopco-worker.service /etc/systemd/system/stopco-worker-update.service
+
+mv -f "$TMP_DIR/stopco-worker.new" /usr/local/bin/stopco-worker
 systemctl daemon-reload
 systemctl enable stopco-worker.service
 systemctl restart stopco-worker.service
 
+healthy=false
+for _ in $(seq 1 30); do
+  if ! systemctl is-active --quiet stopco-worker.service; then
+    sleep 1
+    continue
+  fi
+  if [[ "$ROLE" == "agent" ]]; then
+    healthy=true
+    break
+  fi
+  listen_addr="$(awk -F'"' '/^listen_addr[[:space:]]*=/{print $2; exit}' /etc/stopco-worker/config.toml)"
+  if [[ -n "$listen_addr" ]] && curl --noproxy '*' --silent --show-error --fail \
+    --max-time 4 --cacert /etc/stopco-worker/credentials/ca.pem \
+    --cert /etc/stopco-worker/credentials/client-cert.pem \
+    --key /etc/stopco-worker/credentials/client-key.pem \
+    "https://${listen_addr}/health" >/dev/null; then
+    healthy=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$healthy" != true ]]; then
+  echo "Worker failed its post-install health check." >&2
+  INSTALL_IN_PROGRESS=false
+  rollback
+  exit 1
+fi
+
+INSTALL_IN_PROGRESS=false
+systemctl enable --now stopco-worker-update.timer
 if [[ ! -x /usr/local/bin/speedtest ]]; then
   echo "WARNING: /usr/local/bin/speedtest is missing; Speedtest commands will fail." >&2
 fi

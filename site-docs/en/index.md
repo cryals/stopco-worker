@@ -48,4 +48,4 @@ Installation requires Linux x86_64, systemd, OpenSSL 3, WireGuard and the offici
 
 !!! note "Public bot"
 
-    `/start`, `/ping` and `/status` are public. Forced Speedtests are restricted to chats listed in `authorized_chat_ids`.
+    `/start` and `/ping` are public. `/status` and `/speedtest` require both an allowed chat ID and user ID.

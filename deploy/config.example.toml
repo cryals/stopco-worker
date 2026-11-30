@@ -6,6 +6,7 @@ listen_addr = "10.8.0.1:8787"
 public_api_url = "https://xray.stopco.ru/api/v1/public/proxies"
 alert_chat_id = 123456789
 authorized_chat_ids = [123456789]
+authorized_user_ids = [123456789]
 speedtest_daily_limit = 20
 state_dir = "/var/lib/stopco-worker"
 heartbeat_interval_secs = 15
@@ -91,3 +92,6 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 [speedtest]
 binary = "/usr/local/bin/speedtest"
 nightly_msk = true
+
+[updates]
+enabled = true

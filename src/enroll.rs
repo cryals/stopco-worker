@@ -237,14 +237,16 @@ fn validate_request(request: &AddNodeRequest) -> Result<()> {
             bail!("invalid or duplicate tunnel definition");
         }
     }
-    if !request.pki_dir.is_dir() {
-        bail!("PKI directory not found: {}", request.pki_dir.display());
-    }
-    if !request.configs_dir.is_dir() {
-        bail!(
-            "configs directory not found: {}",
-            request.configs_dir.display()
-        );
+    ensure_real_directory(&request.pki_dir)?;
+    ensure_real_directory(&request.configs_dir)?;
+    Ok(())
+}
+
+fn ensure_real_directory(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("inspect directory {}", path.display()))?;
+    if !metadata.file_type().is_dir() {
+        bail!("expected a real directory: {}", path.display());
     }
     Ok(())
 }
@@ -257,11 +259,18 @@ fn lock_directory(dir: &Path) -> Result<File> {
     create_options.mode(0o600);
     let file = match create_options.open(&path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("open enrollment lock {}", path.display()))?,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(&path)
+                .with_context(|| format!("inspect enrollment lock {}", path.display()))?;
+            if !metadata.file_type().is_file() {
+                bail!("enrollment lock is not a regular file: {}", path.display());
+            }
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .with_context(|| format!("open enrollment lock {}", path.display()))?
+        }
         Err(error) => {
             return Err(error).with_context(|| format!("create enrollment lock {}", path.display()))
         }
@@ -380,7 +389,11 @@ fn issue_certificates(pki_dir: &Path, key: &str, wg_ip: &str) -> Result<IssuedCe
     if !ca_cert.is_file() || !ca_key.is_file() {
         bail!("existing PKI must contain ca.pem and ca.key");
     }
+    validate_private_key(&ca_key)?;
     let clients = pki_dir.join("clients");
+    if clients.exists() {
+        ensure_real_directory(&clients)?;
+    }
     fs::create_dir_all(&clients).with_context(|| "create PKI clients directory")?;
     #[cfg(unix)]
     set_mode(&clients, 0o700)?;
@@ -702,6 +715,28 @@ fn private_mode() -> u32 {
 #[cfg(windows)]
 fn public_mode() -> u32 {
     0o666
+}
+
+#[cfg(unix)]
+fn validate_private_key(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("inspect private key {}", path.display()))?;
+    if !metadata.file_type().is_file() {
+        bail!("private key must be a regular file: {}", path.display());
+    }
+    if metadata.permissions().mode() & 0o077 != 0 {
+        bail!(
+            "private key must not be group or world accessible: {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn validate_private_key(_path: &Path) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]

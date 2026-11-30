@@ -23,12 +23,16 @@ pub struct Config {
     pub public_api_url: String,
     pub alert_chat_id: i64,
     pub authorized_chat_ids: Vec<i64>,
+    #[serde(default)]
+    pub authorized_user_ids: Vec<i64>,
     pub speedtest_daily_limit: u32,
     pub state_dir: PathBuf,
     pub heartbeat_interval_secs: u64,
     pub stale_after_secs: u64,
     pub nodes: Vec<NodeDefinition>,
     pub speedtest: SpeedtestConfig,
+    #[serde(default)]
+    pub updates: UpdatesConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +79,22 @@ pub enum ServiceKind {
 pub struct SpeedtestConfig {
     pub binary: PathBuf,
     pub nightly_msk: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdatesConfig {
+    #[serde(default = "default_updates_enabled")]
+    pub enabled: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+fn default_updates_enabled() -> bool {
+    true
 }
 
 impl Config {
@@ -129,6 +149,9 @@ impl Config {
         }
         if self.authorized_chat_ids.is_empty() {
             anyhow::bail!("at least one authorized chat is required");
+        }
+        if self.authorized_user_ids.is_empty() {
+            anyhow::bail!("at least one authorized user is required");
         }
         if self.speedtest_daily_limit == 0 {
             anyhow::bail!("speedtest_daily_limit must be positive");

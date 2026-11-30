@@ -13,7 +13,8 @@ Configuration is loaded from TOML. Use `deploy/config.example.toml` as a startin
 | `listen_addr` | `IP:port` | Must use the local WireGuard IP |
 | `public_api_url` | HTTPS URL | Xray Checker API |
 | `alert_chat_id` | integer | Chat for transition alerts |
-| `authorized_chat_ids` | integer array | Chats allowed to force a Speedtest |
+| `authorized_chat_ids` | integer array | Chats allowed to use `/status` and `/speedtest` |
+| `authorized_user_ids` | integer array | Users allowed to use `/status` and `/speedtest`; checked separately in groups |
 | `speedtest_daily_limit` | integer | Global quota for the Moscow calendar day |
 | `state_dir` | path | Directory for election state and the latest Speedtest |
 | `heartbeat_interval_secs` | integer | Heartbeat interval; minimum 5 seconds |
@@ -58,7 +59,22 @@ binary = "/usr/local/bin/speedtest"
 nightly_msk = true
 ```
 
-Nightly tests run sequentially at 00:00 Europe/Moscow. A forced test consumes the shared daily quota only after the command is successfully queued.
+Nightly tests run sequentially at 00:00 Europe/Moscow. A forced test consumes the shared daily quota only after the command is successfully queued. If any nightly test fails, the leader sends one summary listing the affected nodes and errors.
+
+## Automatic updates
+
+```toml
+[updates]
+enabled = true
+```
+
+When `enabled = true`, a systemd timer runs `stopco-worker update` at 05:00 Europe/Moscow. Each node adds a deterministic jitter of 0 to 14 minutes so the mesh does not restart simultaneously. The updater accepts only stable `cryals/stopco-worker` releases, verifies the Ed25519 signature and version, preserves the previous binary, restarts the service, and checks mTLS `/health`. A failed update restores the previous version automatically.
+
+When `enabled = false`, the timer exits without network access or system changes. The worker remains unprivileged; only the separate oneshot updater runs as root.
+
+## Alerts
+
+The leader sends one per-node incident summary, one recovery summary, and one reminder every 30 minutes while an incident remains active. Short transitions are throttled for five minutes, but a persistent outage is not lost: a reminder is still sent. Proxy API unavailability is a separate incident. Telegram transport is limited to one message per second and 20 messages per minute per chat, and `retry_after` is respected.
 
 ## Validation
 
@@ -68,7 +84,7 @@ At startup, Worker checks:
 - that the local node exists;
 - that coordinator and public API URLs use HTTPS;
 - that `listen_addr` matches the local WireGuard IP;
-- that the authorized chat list is not empty;
+- that authorized chat and user lists are not empty;
 - that heartbeat and stale intervals are positive;
 - that the daily Speedtest quota is positive.
 

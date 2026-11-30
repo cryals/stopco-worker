@@ -1,0 +1,561 @@
+use crate::{
+    config::{read_secret, Config, Mode},
+    telegram::TelegramClient,
+    tls::{self, AgentIdentity},
+};
+use anyhow::{bail, Context, Result};
+use futures::StreamExt;
+use reqwest::{Client, StatusCode};
+use serde::Deserialize;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::time::sleep;
+use tracing::info;
+
+const RELEASE_API: &str = "https://api.github.com/repos/cryals/stopco-worker/releases/latest";
+const BINARY_PATH: &str = "/usr/local/bin/stopco-worker";
+const PREVIOUS_PATH: &str = "/usr/local/bin/stopco-worker.previous";
+const PUBLIC_KEY_PATH: &str = "/etc/stopco-worker/release-signing.pub";
+const MAX_RELEASE_BODY: usize = 1024 * 1024;
+const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SIGNATURE_BYTES: u64 = 1024 * 1024;
+const HEALTH_DEADLINE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+impl Version {
+    fn parse(value: &str) -> Result<Self> {
+        let value = value.strip_prefix('v').unwrap_or(value);
+        let mut parts = value.split('.');
+        let major = parts.next().context("missing major version")?.parse()?;
+        let minor = parts.next().context("missing minor version")?.parse()?;
+        let patch = parts.next().context("missing patch version")?.parse()?;
+        if parts.next().is_some() {
+            bail!("invalid semantic version: {value}");
+        }
+        Ok(Self {
+            major,
+            minor,
+            patch,
+        })
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(state_dir: &Path) -> Result<Self> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = state_dir.join(format!("update-{}-{nonce}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&path)
+                .with_context(|| format!("create update directory {}", path.display()))?;
+        }
+        #[cfg(not(unix))]
+        fs::create_dir(&path)?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+pub async fn run(config_path: &Path) -> Result<()> {
+    let config = Config::load(config_path).context("load updater config")?;
+    if !config.updates.enabled {
+        info!(node = %config.node_name, "automatic updates disabled");
+        return Ok(());
+    }
+
+    let jitter = jitter_secs(&config.node_name);
+    info!(node = %config.node_name, jitter_secs = jitter, "update check scheduled");
+    sleep(Duration::from_secs(jitter)).await;
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let allowed = attempt.previous().len() < 3
+                && attempt.url().scheme() == "https"
+                && matches!(
+                    attempt.url().host_str(),
+                    Some(
+                        "api.github.com"
+                            | "github.com"
+                            | "objects.githubusercontent.com"
+                            | "release-assets.githubusercontent.com"
+                    )
+                );
+            if allowed {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+        .context("build updater HTTP client")?;
+    let release = fetch_latest_release(&client).await?;
+    if release.draft || release.prerelease {
+        bail!("latest GitHub release is not stable");
+    }
+    let latest = Version::parse(&release.tag_name)?;
+    let current = binary_version(Path::new(BINARY_PATH))?;
+    if latest <= current {
+        info!(node = %config.node_name, current = %current, latest = %latest, "already current");
+        return Ok(());
+    }
+
+    let binary_asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == "stopco-worker")
+        .context("release binary asset missing")?;
+    let signature_asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == "stopco-worker.sig")
+        .context("release signature asset missing")?;
+    validate_asset_size(binary_asset, MAX_BINARY_BYTES)?;
+    validate_asset_size(signature_asset, MAX_SIGNATURE_BYTES)?;
+
+    let temp = TempDir::new(&config.state_dir)?;
+    let binary_path = temp.path.join("stopco-worker");
+    let signature_path = temp.path.join("stopco-worker.sig");
+    download_asset(&client, binary_asset, &binary_path, MAX_BINARY_BYTES).await?;
+    download_asset(
+        &client,
+        signature_asset,
+        &signature_path,
+        MAX_SIGNATURE_BYTES,
+    )
+    .await?;
+    verify_signature(&binary_path, &signature_path, Path::new(PUBLIC_KEY_PATH))?;
+    let candidate = binary_version(&binary_path)?;
+    if candidate != latest {
+        bail!(
+            "candidate version {candidate} does not match release tag {}",
+            release.tag_name
+        );
+    }
+
+    let binary = fs::read(&binary_path).context("read verified update binary")?;
+    install_binary(&binary)?;
+    info!(node = %config.node_name, from = %current, to = %latest, "update installed");
+    let health = restart_and_wait(&config).await;
+    match health {
+        Ok(()) => {
+            notify_update(
+                &config,
+                &format!("✅ {} updated: {} → {}.", config.node_name, current, latest),
+            )
+            .await;
+            info!(node = %config.node_name, version = %latest, "update completed");
+            Ok(())
+        }
+        Err(error) => {
+            let rollback = rollback_and_wait(&config).await;
+            let message = match rollback {
+                Ok(()) => format!(
+                    "❌ {} update {} → {} failed: {error:#}. Previous version restored.",
+                    config.node_name, current, latest
+                ),
+                Err(rollback_error) => format!(
+                    "🚨 {} update failed and rollback failed: {error:#}; rollback: {rollback_error:#}.",
+                    config.node_name
+                ),
+            };
+            notify_update(&config, &message).await;
+            bail!(message)
+        }
+    }
+}
+
+fn validate_asset_size(asset: &GithubAsset, maximum: u64) -> Result<()> {
+    if asset.size == 0 || asset.size > maximum {
+        bail!(
+            "release asset {} has invalid size {} bytes",
+            asset.name,
+            asset.size
+        );
+    }
+    if !asset
+        .browser_download_url
+        .starts_with("https://github.com/")
+    {
+        bail!("release asset {} has an untrusted download URL", asset.name);
+    }
+    Ok(())
+}
+
+async fn fetch_latest_release(client: &Client) -> Result<GithubRelease> {
+    let response = client
+        .get(RELEASE_API)
+        .header("User-Agent", "stopco-worker-updater")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .context("fetch latest GitHub release")?;
+    if response.status() != StatusCode::OK {
+        bail!("GitHub release API returned {}", response.status());
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RELEASE_BODY as u64)
+    {
+        bail!("GitHub release response too large");
+    }
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("read GitHub release response")?;
+        if bytes.len() + chunk.len() > MAX_RELEASE_BODY {
+            bail!("GitHub release response too large");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).context("decode GitHub release")
+}
+
+async fn download_asset(
+    client: &Client,
+    asset: &GithubAsset,
+    target: &Path,
+    maximum: u64,
+) -> Result<()> {
+    let response = client
+        .get(&asset.browser_download_url)
+        .header("User-Agent", "stopco-worker-updater")
+        .send()
+        .await
+        .with_context(|| format!("download release asset {}", asset.name))?;
+    if response.status() != StatusCode::OK {
+        bail!(
+            "release asset {} returned {}",
+            asset.name,
+            response.status()
+        );
+    }
+    if response.content_length().is_some_and(|len| len > maximum) {
+        bail!("release asset {} too large", asset.name);
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(target)
+        .with_context(|| format!("create {}", target.display()))?;
+    let mut stream = response.bytes_stream();
+    let mut total = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("read release asset")?;
+        total += chunk.len() as u64;
+        if total > maximum {
+            bail!("release asset {} exceeded size limit", asset.name);
+        }
+        file.write_all(&chunk).context("write release asset")?;
+    }
+    if total != asset.size {
+        bail!(
+            "release asset {} size mismatch: expected {}, got {total}",
+            asset.name,
+            asset.size
+        );
+    }
+    file.sync_all().context("sync release asset")?;
+    Ok(())
+}
+
+fn verify_signature(binary: &Path, signature: &Path, public_key: &Path) -> Result<()> {
+    let output = Command::new("openssl")
+        .args(["pkeyutl", "verify", "-pubin", "-inkey"])
+        .arg(public_key)
+        .args(["-rawin", "-in"])
+        .arg(binary)
+        .arg("-sigfile")
+        .arg(signature)
+        .output()
+        .context("verify release signature")?;
+    if !output.status.success() {
+        bail!(
+            "release signature verification failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+fn binary_version(binary: &Path) -> Result<Version> {
+    let output = Command::new(binary)
+        .arg("--version")
+        .output()
+        .with_context(|| format!("run {}", binary.display()))?;
+    if !output.status.success() {
+        bail!("{} failed to start", binary.display());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let version = text
+        .split_whitespace()
+        .nth(1)
+        .context("update candidate version missing")?;
+    Version::parse(version)
+}
+
+fn install_binary(binary: &[u8]) -> Result<()> {
+    let target = Path::new(BINARY_PATH);
+    let previous = stage_binary(Path::new(PREVIOUS_PATH), &fs::read(target)?)?;
+    fs::rename(previous, PREVIOUS_PATH).context("preserve previous worker binary")?;
+    sync_parent(Path::new(PREVIOUS_PATH))?;
+    let staged = stage_binary(target, binary)?;
+    if let Err(error) = fs::rename(&staged, target) {
+        let _ = fs::remove_file(&staged);
+        return Err(error).context("install update binary");
+    }
+    sync_parent(target)?;
+    Ok(())
+}
+
+fn sync_parent(_path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = _path.parent().context("binary path has no parent")?;
+        fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .with_context(|| format!("sync {}", parent.display()))?;
+    }
+    Ok(())
+}
+
+fn stage_binary(target: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = target.with_file_name(format!(
+        ".{}.{}.{nonce}.tmp",
+        target.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o755);
+    }
+    let mut file = options
+        .open(&temp)
+        .with_context(|| format!("stage {}", temp.display()))?;
+    file.write_all(bytes).context("write staged binary")?;
+    file.sync_all().context("sync staged binary")?;
+    drop(file);
+    Ok(temp)
+}
+
+fn rollback_binary() -> Result<()> {
+    let previous = Path::new(PREVIOUS_PATH);
+    if !previous.is_file() {
+        bail!("previous worker binary is missing");
+    }
+    let bytes = fs::read(previous).context("read previous worker binary")?;
+    let target = Path::new(BINARY_PATH);
+    let staged = stage_binary(target, &bytes)?;
+    if let Err(error) = fs::rename(&staged, target) {
+        let _ = fs::remove_file(&staged);
+        return Err(error).context("restore previous worker binary");
+    }
+    sync_parent(target)?;
+    Ok(())
+}
+
+async fn restart_and_wait(config: &Config) -> Result<()> {
+    let status = Command::new("systemctl")
+        .args(["restart", "stopco-worker.service"])
+        .status()
+        .context("restart stopco-worker")?;
+    if !status.success() {
+        bail!("systemctl restart failed");
+    }
+    wait_until_healthy(config).await
+}
+
+async fn rollback_and_wait(config: &Config) -> Result<()> {
+    rollback_binary()?;
+    restart_and_wait(config).await
+}
+
+async fn wait_until_healthy(config: &Config) -> Result<()> {
+    let health_client = if matches!(config.mode, Mode::Worker | Mode::Coordinator) {
+        Some(build_health_client()?)
+    } else {
+        None
+    };
+    let deadline = Instant::now() + HEALTH_DEADLINE;
+    loop {
+        let active = Command::new("systemctl")
+            .args(["is-active", "--quiet", "stopco-worker.service"])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        let health = if let Some(client) = &health_client {
+            client
+                .get(format!("https://{}/health", config.listen_addr))
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await
+                .map(|response| response.status().is_success())
+                .unwrap_or(false)
+        } else {
+            true
+        };
+        if active && health {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            bail!("worker did not become healthy within 30 seconds");
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
+fn build_health_client() -> Result<Client> {
+    let directory = Path::new("/etc/stopco-worker/credentials");
+    let identity = AgentIdentity {
+        cert: fs::read(directory.join("client-cert.pem"))?,
+        key: fs::read(directory.join("client-key.pem"))?,
+        ca: fs::read(directory.join("ca.pem"))?,
+    };
+    tls::build_agent_client(
+        Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(5))
+            .http1_only()
+            .redirect(reqwest::redirect::Policy::none()),
+        identity,
+    )
+}
+
+async fn notify_update(config: &Config, message: &str) {
+    let token = match read_secret("STOPCO_TELEGRAM_TOKEN", "telegram-token") {
+        Ok(token) => token,
+        Err(error) => {
+            tracing::warn!(error = %error, "update notification credential unavailable");
+            return;
+        }
+    };
+    let client = match Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(error = %error, "update notification client unavailable");
+            return;
+        }
+    };
+    let telegram = TelegramClient::new(client, token);
+    if let Err(error) = telegram.send_message(config.alert_chat_id, message).await {
+        tracing::warn!(error = %error, "update notification delivery failed");
+    }
+}
+
+fn jitter_secs(node_name: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in node_name.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash % 841
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semantic_versions_compare_numerically() {
+        assert!(Version::parse("v0.10.0").unwrap() > Version::parse("0.9.9").unwrap());
+        assert_eq!(
+            Version::parse("1.2.3").unwrap(),
+            Version::parse("v1.2.3").unwrap()
+        );
+        assert!(Version::parse("1.2").is_err());
+        assert!(Version::parse("1.2.3-beta").is_err());
+    }
+
+    #[test]
+    fn jitter_is_stable_and_bounded() {
+        for node in ["RU-1", "RU-2", "PL-1", "DE-1", "SE-1", "RU-3"] {
+            let first = jitter_secs(node);
+            assert_eq!(first, jitter_secs(node));
+            assert!(first < 841);
+        }
+    }
+
+    #[test]
+    fn release_asset_requires_https_github_and_bounded_size() {
+        let mut asset = GithubAsset {
+            name: "stopco-worker".to_string(),
+            browser_download_url:
+                "https://github.com/cryals/stopco-worker/releases/download/v0.5.0/stopco-worker"
+                    .to_string(),
+            size: 1024,
+        };
+        assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_ok());
+        asset.size = MAX_BINARY_BYTES + 1;
+        assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_err());
+        asset.size = 1024;
+        asset.browser_download_url = "https://example.com/stopco-worker".to_string();
+        assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_err());
+    }
+}

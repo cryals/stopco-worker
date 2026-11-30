@@ -48,4 +48,4 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 
 !!! note "Публичный бот"
 
-    `/start`, `/ping` и `/status` доступны публично. Принудительный Speedtest запускается только из чатов из `authorized_chat_ids`.
+    `/start` и `/ping` доступны публично. `/status` и `/speedtest` требуют разрешённого chat ID и user ID.

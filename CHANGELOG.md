@@ -2,6 +2,27 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.0] - 2026-11-30
+
+### Added
+
+- Signed GitHub auto-update command and root systemd timer at 05:00 Europe/Moscow with deterministic per-node jitter.
+- `[updates] enabled` configuration switch; disabled updates are a network-free no-op.
+- Atomic update installation, previous-binary preservation, mTLS health check, automatic rollback, and Telegram result messages.
+- Aggregated per-node incident/recovery alerts, 30-minute reminders, Proxy API incidents, and nightly Speedtest failure summaries.
+- Telegram global/per-chat rate limiting, bounded command state, and `retry_after` handling.
+- Dependency-free systemd cgroup resource sampler and RU/EN measurement instructions.
+
+### Security
+
+- `/status` and `/speedtest` now require both an authorized chat and user.
+- Far-future election terms are rejected; Speedtest quota reports are accepted only from direct leader gossip.
+- Pre-auth TLS handshakes are limited per WireGuard source IP.
+- Disk metrics use a bounded timeout and failed metrics no longer stop heartbeats.
+- Installer validates signature, version, and x86-64 ELF, preserves backups, and rolls back on failure.
+- Enrollment rejects symlinked PKI paths and group/world-accessible CA private keys.
+- GitHub Actions are restricted to pinned workflows; secret scanning, push protection, Dependabot security updates, and branch protection are enabled.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added
@@ -117,4 +138,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.0...HEAD

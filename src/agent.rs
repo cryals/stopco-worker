@@ -64,11 +64,25 @@ impl Agent {
         loop {
             ticker.tick().await;
             let node = self.config.local_node();
-            let metrics = match metrics::collect().await {
-                Ok(metrics) => metrics,
+            let (
+                cpu_percent,
+                ram_used_bytes,
+                ram_total_bytes,
+                disk_used_bytes,
+                disk_total_bytes,
+                metrics_available,
+            ) = match metrics::collect().await {
+                Ok(metrics) => (
+                    metrics.cpu_percent,
+                    metrics.ram_used_bytes,
+                    metrics.ram_total_bytes,
+                    metrics.disk_used_bytes,
+                    metrics.disk_total_bytes,
+                    true,
+                ),
                 Err(error) => {
                     tracing::warn!(node = %self.config.node_name, error = %error, "metrics collection failed");
-                    continue;
+                    (0.0, 0, 0, 0, 0, false)
                 }
             };
             let (remnanode, front_proxy) = tokio::join!(
@@ -79,11 +93,12 @@ impl Agent {
                 node: self.config.node_name.clone(),
                 ip: self.config.node_ip.clone(),
                 timestamp: now_timestamp(),
-                cpu_percent: metrics.cpu_percent,
-                ram_used_bytes: metrics.ram_used_bytes,
-                ram_total_bytes: metrics.ram_total_bytes,
-                disk_used_bytes: metrics.disk_used_bytes,
-                disk_total_bytes: metrics.disk_total_bytes,
+                cpu_percent,
+                ram_used_bytes,
+                ram_total_bytes,
+                disk_used_bytes,
+                disk_total_bytes,
+                metrics_available,
                 remnanode,
                 front_proxy,
                 speedtest: last_speedtest.clone(),
