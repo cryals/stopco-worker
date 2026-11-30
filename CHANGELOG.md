@@ -2,6 +2,13 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.6.2] - 2026-11-30
+
+### Fixed
+
+- Local worker heartbeats are now posted to the local coordinator, so the leader sees its own CPU, RAM, disk, remnanode, front-proxy, and Speedtest state.
+- Single-node worker mode now receives local heartbeats instead of having no heartbeat target.
+
 ## [0.6.1] - 2026-11-30
 
 ### Security
@@ -208,4 +215,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.6.2...HEAD
