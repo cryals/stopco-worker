@@ -23,7 +23,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all -- --check
-      - run: bash -n deploy/install.sh deploy/generate-pki.sh scripts/measure-resources.sh
+      - run: bash -n deploy/install.sh deploy/generate-pki.sh scripts/measure-resources.sh scripts/test-installer-order.sh
+      - run: sudo bash scripts/test-installer-order.sh
       - run: python3 -m py_compile scripts/benchmark-metrics.py
       - run: cargo check --all-targets --locked
       - run: cargo test --all-targets --locked

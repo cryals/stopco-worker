@@ -91,11 +91,6 @@ openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
 
 TMP_DIR="$(mktemp -d /usr/local/bin/.stopco-install.XXXXXX)"
 install -m 0755 "$BINARY" "$TMP_DIR/stopco-worker.new"
-candidate_version="$($TMP_DIR/stopco-worker.new --version)"
-if [[ ! "$candidate_version" =~ ^stopco-worker\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Invalid candidate version: $candidate_version" >&2
-  exit 1
-fi
 case "$(uname -m)" in
   x86_64|amd64)
     expected_machine="3e00"
@@ -113,6 +108,11 @@ esac
 elf_header="$(od -An -tx1 -N20 "$TMP_DIR/stopco-worker.new" | tr -d ' \n')"
 if [[ "${elf_header:0:8}" != "7f454c46" || "${elf_header:8:2}" != "02" || "${elf_header:10:2}" != "01" || "${elf_header:36:4}" != "$expected_machine" ]]; then
   echo "Candidate is not a Linux $architecture ELF binary" >&2
+  exit 1
+fi
+candidate_version="$($TMP_DIR/stopco-worker.new --version)"
+if [[ ! "$candidate_version" =~ ^stopco-worker\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Invalid candidate version: $candidate_version" >&2
   exit 1
 fi
 
