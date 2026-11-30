@@ -321,6 +321,12 @@ async fn download_asset(
 }
 
 fn verify_signature(binary: &Path, signature: &Path, public_key: &Path) -> Result<()> {
+    info!(
+        binary = %binary.display(),
+        signature = %signature.display(),
+        public_key = %public_key.display(),
+        "verifying release signature"
+    );
     let output = Command::new("openssl")
         .args(["pkeyutl", "verify", "-pubin", "-inkey"])
         .arg(public_key)

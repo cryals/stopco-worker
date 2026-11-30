@@ -2,6 +2,14 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.2] - 2026-11-30
+
+### Fixed
+
+- Release binaries are built on Ubuntu 22.04 and require no glibc newer than 2.35, matching DE-1 and SE-1.
+- Release validation rejects binaries linked against glibc 2.36 or newer.
+- Updater signature verification logs the exact public-key, binary, and signature paths before invoking OpenSSL.
+
 ## [0.5.1] - 2026-11-30
 
 ### Fixed
@@ -146,4 +154,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.2...HEAD
