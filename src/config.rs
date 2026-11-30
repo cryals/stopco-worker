@@ -181,7 +181,9 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text =
             fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
-        Self::parse(&text).with_context(|| format!("load config {}", path.display()))
+        Self::parse(&text)
+            .with_context(|| format!("load config {}", path.display()))
+            .map_err(|error| anyhow::anyhow!(terminal_safe(&format!("{error:#}"))))
     }
 
     fn apply_defaults(&mut self) -> Result<()> {
@@ -296,19 +298,30 @@ impl Config {
                     node.key
                 ));
             }
-            if node.name.trim().is_empty() || node.name.trim().len() > 64 {
+            if node.name.trim().is_empty()
+                || node.name.trim().len() > 64
+                || node.name.chars().any(char::is_control)
+            {
                 errors.push(format!(
-                    "Node name for {} must contain 1-64 characters.",
+                    "Node name for {} must contain 1-64 characters without control characters.",
                     node.key
                 ));
             }
-            if node.flag.trim().is_empty() || node.flag.len() > 16 {
-                errors.push(format!("Flag for {} must contain 1-16 bytes.", node.key));
-            }
-            if node.front_proxy_label.trim().is_empty() || node.front_proxy_label.trim().len() > 32
+            if node.flag.trim().is_empty()
+                || node.flag.len() > 16
+                || node.flag.chars().any(char::is_control)
             {
                 errors.push(format!(
-                    "front_proxy_label for {} must contain 1-32 characters.",
+                    "Flag for {} must contain 1-16 bytes without control characters.",
+                    node.key
+                ));
+            }
+            if node.front_proxy_label.trim().is_empty()
+                || node.front_proxy_label.trim().len() > 32
+                || node.front_proxy_label.chars().any(char::is_control)
+            {
+                errors.push(format!(
+                    "front_proxy_label for {} must contain 1-32 characters without control characters.",
                     node.key
                 ));
             }
@@ -318,6 +331,8 @@ impl Config {
                     || tunnel.label.trim().len() > 32
                     || tunnel.proxy_contains.trim().is_empty()
                     || tunnel.proxy_contains.trim().len() > 128
+                    || tunnel.label.chars().any(char::is_control)
+                    || tunnel.proxy_contains.chars().any(char::is_control)
                     || !tunnel_labels.insert(tunnel.label.trim().to_string())
                 {
                     errors.push(format!(
@@ -330,9 +345,10 @@ impl Config {
                 ("remnanode", &node.services.remnanode),
                 ("front_proxy", &node.services.front_proxy),
             ] {
-                if service.target.trim().is_empty() {
+                if service.target.trim().is_empty() || service.target.chars().any(char::is_control)
+                {
                     errors.push(format!(
-                        "services.{label}.target for {} cannot be empty.",
+                        "services.{label}.target for {} must be non-empty and contain no control characters.",
                         node.key
                     ));
                 }
@@ -462,10 +478,26 @@ fn valid_https_url(value: &str) -> bool {
         .map(|url| {
             url.scheme() == "https"
                 && url.host_str().is_some()
+                && url.port() != Some(0)
                 && url.username().is_empty()
                 && url.password().is_none()
         })
         .unwrap_or(false)
+}
+
+fn terminal_safe(value: &str) -> String {
+    let mut output = String::new();
+    for character in value.chars().take(2048) {
+        if character.is_control() {
+            output.push_str(&format!("\\u{{{:x}}}", character as u32));
+        } else {
+            output.push(character);
+        }
+    }
+    if value.chars().count() > 2048 {
+        output.push_str("...");
+    }
+    output
 }
 
 pub fn read_secret(env_name: &str, file_name: &str) -> Result<String> {
@@ -582,6 +614,33 @@ mod tests {
             .replace("key = \"HOME-1\"", "key = \"../../tmp\"");
         let error = Config::parse(&text).expect_err("unsafe node key must fail");
         assert!(error.to_string().contains("Node key"));
+    }
+
+    #[test]
+    fn terminal_errors_escape_control_characters() {
+        let safe = terminal_safe("node\u{1b}[31m\nforged");
+        assert!(safe.contains("\\u{1b}"));
+        assert!(safe.contains("\\u{a}"));
+        assert!(!safe.contains('\u{1b}'));
+        assert!(!safe.contains('\n'));
+    }
+
+    #[test]
+    fn rejects_control_characters_in_user_facing_fields() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "key = \"HOME-1\"",
+            "name = \"HOME\\u001b[31m\"\nkey = \"HOME-1\"",
+        );
+        assert!(Config::parse(&text).is_err());
+    }
+
+    #[test]
+    fn rejects_https_urls_with_port_zero() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "https://xray.example.com/api",
+            "https://xray.example.com:0/api",
+        );
+        assert!(Config::parse(&text).is_err());
     }
 
     #[test]

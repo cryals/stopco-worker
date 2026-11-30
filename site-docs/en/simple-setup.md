@@ -175,9 +175,12 @@ cp /root/stopco-pki/clients/HOME-1/client-cert.pem credentials/HOME-1/
 cp /root/stopco-pki/clients/HOME-1/client-key.pem credentials/HOME-1/
 cp /root/stopco-pki/clients/HOME-1/server-cert.pem credentials/HOME-1/
 cp /root/stopco-pki/clients/HOME-1/server-key.pem credentials/HOME-1/
-printf '%s' 'YOUR_TELEGRAM_TOKEN' > credentials/HOME-1/telegram-token
+install -m 600 /dev/null credentials/HOME-1/telegram-token
+nano credentials/HOME-1/telegram-token
 chmod 600 credentials/HOME-1/*
 ```
+
+Paste the token into the opened file and save it. This keeps the token out of shell history and creates the file with mode `0600` immediately.
 
 `@BotFather` provides `telegram-token` when you create a bot. Do not put the token in `config.toml` or send it in chat.
 

@@ -2,6 +2,15 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.6.1] - 2026-11-30
+
+### Security
+
+- Config errors escape terminal control characters before being printed.
+- User-facing node labels, tunnel values, and service targets reject control characters.
+- HTTPS URLs reject port 0.
+- Setup guides create the Telegram token file with mode `0600` before pasting the token, avoiding shell-history exposure.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added
@@ -199,4 +208,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.6.1...HEAD
