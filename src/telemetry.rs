@@ -185,7 +185,7 @@ mod tests {
         assert!(headers.contains_key("traceparent"));
 
         let extracted = propagator.extract(&HeaderExtractor(&headers));
-        let extracted_span = extracted.span().span_context();
+        let extracted_span = extracted.span().span_context().clone();
         assert!(extracted_span.is_remote());
         assert_eq!(
             extracted_span.trace_id(),

@@ -804,11 +804,9 @@ mod tests {
             "http://collector:4318?token=secret",
             "http://collector:4318#fragment",
         ] {
-            let insertion = format!(
-                "[observability]\notlp_endpoint = \"{endpoint}\"\n\n[[nodes]]"
-            );
-            let text = include_str!("../deploy/config.minimal.toml")
-                .replace("[[nodes]]", &insertion);
+            let insertion = format!("[observability]\notlp_endpoint = \"{endpoint}\"\n\n[[nodes]]");
+            let text =
+                include_str!("../deploy/config.minimal.toml").replace("[[nodes]]", &insertion);
             assert!(
                 Config::parse(&text).is_err(),
                 "endpoint must be rejected: {endpoint}"
