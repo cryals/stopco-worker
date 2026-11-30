@@ -75,7 +75,7 @@ The following must remain outside the repository:
 - Write permission is granted only to the separate release job.
 - CI runs `cargo audit` and `cargo deny`.
 - Release binaries and tarballs are signed with Ed25519.
-- The installer verifies the signature, version, and matching x86-64 or ARM64 ELF format before changing the system.
+- The installer verifies the signature and matching x86-64 or ARM64 ELF format before executing the candidate, then validates its version before changing the system.
 - The installer preserves the previous binary/config/unit and rolls back after a failed health check.
 - The root updater uses a pinned public key, restricted GitHub redirects, and strict size limits.
 - The `main` branch requires pull requests, review, and CI checks; Actions are restricted to the workflows used here.
@@ -83,6 +83,10 @@ The following must remain outside the repository:
 ## v0.6.0 configuration audit
 
 Audit results for defaults, `check`, installer preflight, and token setup: [security-audit-2026-11-30-config.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-config.md). Findings were fixed in `v0.6.1`.
+
+## v0.7.0 observability and ARM64 audit
+
+Audit results for Prometheus exposure, ARM64 update assets, JSON logs, OTLP tracing, and W3C propagation: [security-audit-2026-11-30-v0.7.0.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-v0.7.0.md). One medium-severity installer finding was fixed in `v0.7.1`.
 
 ## Reporting a vulnerability
 

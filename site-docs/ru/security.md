@@ -75,7 +75,7 @@ Worker предназначен для сети с доверенными peers 
 - Write permission выдаётся отдельному release job.
 - CI запускает `cargo audit` и `cargo deny`.
 - Release binary и tarball подписываются Ed25519.
-- Installer проверяет подпись, версию и соответствующий x86-64 или ARM64 ELF до изменения системы.
+- Installer проверяет подпись и соответствующий x86-64 или ARM64 ELF до запуска candidate, затем проверяет версию до изменения системы.
 - Installer сохраняет предыдущий binary/config/unit и откатывает их при failed health check.
 - Root updater использует pinned public key, ограниченные GitHub redirects и size limits.
 - Ветка `main` защищена обязательными PR, review и CI checks; Actions ограничены списком используемых workflows.
@@ -83,6 +83,10 @@ Worker предназначен для сети с доверенными peers 
 ## Аудит конфигурации v0.6.0
 
 Результаты аудита defaults, `check`, installer preflight и token setup: [security-audit-2026-11-30-config.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-config.md). Находки исправлены в `v0.6.1`.
+
+## Аудит observability и ARM64 v0.7.0
+
+Результаты аудита Prometheus exposure, ARM64 update assets, JSON-логов, OTLP tracing и propagation W3C: [security-audit-2026-11-30-v0.7.0.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-v0.7.0.md). Одна medium-severity находка в installer исправлена в `v0.7.1`.
 
 ## Сообщение об уязвимости
 
