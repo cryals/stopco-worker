@@ -370,9 +370,20 @@ fn verify_signature(binary: &Path, signature: &Path, public_key: &Path) -> Resul
         .context("parse release verification public key")?;
     let binary = fs::read(binary).context("read release binary for signature verification")?;
     let signature = fs::read(signature).context("read release signature")?;
-    UnparsedPublicKey::new(&ED25519, public_key_der.as_ref())
+    let raw_public_key = ed25519_raw_public_key(public_key_der.as_ref())?;
+    UnparsedPublicKey::new(&ED25519, raw_public_key)
         .verify(&binary, &signature)
         .map_err(|_| anyhow::anyhow!("release signature verification failed"))
+}
+
+fn ed25519_raw_public_key(spki: &[u8]) -> Result<&[u8]> {
+    const PREFIX: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    if spki.len() != 44 || !spki.starts_with(&PREFIX) {
+        bail!("release verification public key is not an Ed25519 SPKI key");
+    }
+    Ok(&spki[PREFIX.len()..])
 }
 
 fn binary_version(binary: &Path) -> Result<Version> {
@@ -601,6 +612,15 @@ mod tests {
         asset.size = 1024;
         asset.browser_download_url = "https://example.com/stopco-worker".to_string();
         assert!(validate_asset_size(&asset, MAX_BINARY_BYTES).is_err());
+    }
+
+    #[test]
+    fn ed25519_spki_key_is_extracted() {
+        let pem = include_bytes!("../deploy/release-signing.pub");
+        let der = SubjectPublicKeyInfoDer::from_pem_slice(pem).expect("parse public key");
+        let raw = ed25519_raw_public_key(der.as_ref()).expect("extract Ed25519 key");
+        assert_eq!(raw.len(), 32);
+        assert!(ed25519_raw_public_key(&[0u8; 44]).is_err());
     }
 
     #[test]

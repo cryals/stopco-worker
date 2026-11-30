@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.4] - 2026-11-30
+
+### Fixed
+
+- Native Ed25519 verification now extracts the raw 32-byte key from the validated SPKI wrapper before calling `ring`.
+
 ## [0.5.3] - 2026-11-30
 
 ### Fixed
@@ -162,4 +168,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.4...HEAD

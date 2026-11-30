@@ -1,6 +1,6 @@
 [package]
 name = "stopco-worker"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 rust-version = "1.88"
 description = "Low-resource node, tunnel and proxy health worker for Stopco"
