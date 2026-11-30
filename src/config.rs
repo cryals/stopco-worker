@@ -45,6 +45,8 @@ pub struct Config {
     pub updates: UpdatesConfig,
     #[serde(default)]
     pub metrics: MetricsConfig,
+    #[serde(default)]
+    pub observability: ObservabilityConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,6 +144,22 @@ pub struct MetricsConfig {
     pub enabled: bool,
     #[serde(default)]
     pub listen_addr: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    #[default]
+    Text,
+    Json,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ObservabilityConfig {
+    #[serde(default)]
+    pub log_format: LogFormat,
+    #[serde(default)]
+    pub otlp_endpoint: String,
 }
 
 fn default_speedtest_daily_limit() -> u32 {
@@ -474,6 +492,14 @@ impl Config {
                 )),
             }
         }
+        if !self.observability.otlp_endpoint.is_empty()
+            && !valid_otlp_endpoint(&self.observability.otlp_endpoint)
+        {
+            errors.push(
+                "observability.otlp_endpoint must be an HTTP(S) base URL without credentials, query, fragment, or path."
+                    .to_string(),
+            );
+        }
         if self.heartbeat_interval_secs == 0 || self.stale_after_secs == 0 {
             errors.push(
                 "heartbeat_interval_secs and stale_after_secs must be greater than 0.".to_string(),
@@ -527,6 +553,21 @@ fn valid_https_url(value: &str) -> bool {
                 && url.port() != Some(0)
                 && url.username().is_empty()
                 && url.password().is_none()
+        })
+        .unwrap_or(false)
+}
+
+fn valid_otlp_endpoint(value: &str) -> bool {
+    reqwest::Url::parse(value)
+        .map(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.port() != Some(0)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && matches!(url.path(), "" | "/")
         })
         .unwrap_or(false)
 }
@@ -591,6 +632,8 @@ mod tests {
         assert!(config.updates.enabled);
         assert!(!config.metrics.enabled);
         assert!(config.metrics.listen_addr.is_empty());
+        assert_eq!(config.observability.log_format, LogFormat::Text);
+        assert!(config.observability.otlp_endpoint.is_empty());
         assert!(config.speedtest.nightly_msk);
         assert_eq!(config.local_node().name, "HOME-1");
         assert_eq!(config.local_node().flag, "🛰️");
@@ -738,5 +781,36 @@ mod tests {
         );
         let error = Config::parse(&text).expect_err("agent metrics must fail");
         assert!(error.to_string().contains("only supported"));
+    }
+
+    #[test]
+    fn accepts_json_logs_and_otlp_base_url() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "[[nodes]]",
+            "[observability]\nlog_format = \"json\"\notlp_endpoint = \"http://10.8.0.1:4318\"\n\n[[nodes]]",
+        );
+        let config = Config::parse(&text).expect("parse observability config");
+        assert_eq!(config.observability.log_format, LogFormat::Json);
+        assert_eq!(config.observability.otlp_endpoint, "http://10.8.0.1:4318");
+    }
+
+    #[test]
+    fn rejects_unsafe_otlp_endpoints() {
+        for endpoint in [
+            "ftp://collector:4318",
+            "http://user:pass@collector:4318",
+            "http://collector:0",
+            "http://collector:4318/v1/traces",
+            "http://collector:4318?token=secret",
+            "http://collector:4318#fragment",
+        ] {
+            let insertion = format!("[observability]\notlp_endpoint = \"{endpoint}\"\n\n[[nodes]]");
+            let text =
+                include_str!("../deploy/config.minimal.toml").replace("[[nodes]]", &insertion);
+            assert!(
+                Config::parse(&text).is_err(),
+                "endpoint must be rejected: {endpoint}"
+            );
+        }
     }
 }

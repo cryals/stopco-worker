@@ -30,7 +30,7 @@ Useful events:
 - `speedtest result accepted`;
 - `alert delivered`.
 
-Structured logs must not contain the Telegram token, a private key, or the full proxy config.
+Structured logs must not contain the Telegram token, a private key, or the full proxy config. JSON output and OTLP trace export are configured in [Logs and OpenTelemetry tracing](observability.md).
 
 ## Service state
 

@@ -135,3 +135,9 @@ enabled = true
 # [metrics]
 # enabled = true
 # listen_addr = "10.8.0.1:9090"
+
+# Optional log format and OTLP trace export. Text logs and no exporter are the defaults.
+# otlp_endpoint is an OTLP/gRPC base URL, usually on port 4317.
+# [observability]
+# log_format = "json"
+# otlp_endpoint = "http://10.8.0.1:4317"

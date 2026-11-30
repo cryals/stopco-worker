@@ -30,7 +30,7 @@ journalctl -u stopco-worker --since '30 minutes ago' --no-pager
 - `speedtest result accepted`;
 - `alert delivered`.
 
-Структурные логи не должны содержать Telegram token, private key или полный proxy config.
+Структурные логи не должны содержать Telegram token, private key или полный proxy config. JSON-вывод и OTLP trace export настраиваются в [логах и трассировке OpenTelemetry](observability.md).
 
 ## Состояние
 

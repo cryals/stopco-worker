@@ -9,6 +9,7 @@ use crate::{
     },
     prometheus,
     telegram::TelegramClient,
+    telemetry,
     tls::{self, ServerIdentity},
 };
 use anyhow::{Context, Result};
@@ -47,7 +48,7 @@ use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 use tower_service::Service;
-use tracing::{info, warn};
+use tracing::{info, warn, Instrument};
 
 type Shared = Arc<Coordinator>;
 const MAX_PROXY_BODY: usize = 1024 * 1024;
@@ -343,6 +344,7 @@ impl Coordinator {
             ))
             .layer(TraceLayer::new_for_http())
             .layer(tower::limit::ConcurrencyLimitLayer::new(64))
+            .layer(axum::middleware::from_fn(telemetry::trace_request))
             .with_state(self.clone());
         info!(address = %listen_addr, "coordinator mTLS API listening");
 
@@ -506,15 +508,19 @@ impl Coordinator {
             let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
                 let client = client.clone();
                 let gossip = gossip.clone();
+                let span =
+                    tracing::info_span!("gossip_replicate", node = %node, otel.kind = "client");
                 async move {
-                    client
-                        .post(format!("{base}/api/v1/gossip"))
-                        .json(&gossip)
+                    let request = telemetry::inject_trace_context(
+                        client.post(format!("{base}/api/v1/gossip")).json(&gossip),
+                    );
+                    request
                         .timeout(Duration::from_secs(5))
                         .send()
                         .await
                         .map(|_| node)
                 }
+                .instrument(span)
             });
             for result in join_all(futures).await {
                 if let Err(error) = result {
@@ -663,10 +669,12 @@ impl Coordinator {
         let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
             let client = client.clone();
             let request = request.clone();
+            let span = tracing::info_span!("vote_request", node = %node, otel.kind = "client");
             async move {
-                let response = client
-                    .post(format!("{base}/api/v1/vote"))
-                    .json(&request)
+                let request = telemetry::inject_trace_context(
+                    client.post(format!("{base}/api/v1/vote")).json(&request),
+                );
+                let response = request
                     .timeout(Duration::from_secs(3))
                     .send()
                     .await
@@ -680,6 +688,7 @@ impl Coordinator {
                     .with_context(|| format!("decode vote response from {node}"))?;
                 Ok((node, body))
             }
+            .instrument(span)
         });
         let responses = join_all(futures).await;
         let mut inner = self.inner.write().await;

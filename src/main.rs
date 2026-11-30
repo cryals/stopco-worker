@@ -9,6 +9,7 @@ mod prometheus;
 mod services;
 mod speedtest;
 mod telegram;
+mod telemetry;
 mod tls;
 mod update;
 
@@ -189,6 +190,16 @@ fn run_check(config_path: PathBuf, print_listen_addr: bool) -> Result<()> {
     if config.metrics.enabled {
         println!("Metrics address: {}", config.metrics.listen_addr);
     }
+    println!(
+        "Log format: {}",
+        match config.observability.log_format {
+            config::LogFormat::Text => "text",
+            config::LogFormat::Json => "json",
+        }
+    );
+    if !config.observability.otlp_endpoint.is_empty() {
+        println!("OTLP endpoint: {}", config.observability.otlp_endpoint);
+    }
     println!("Mesh nodes: {}", config.nodes.len());
     println!(
         "Automatic updates: {}",
@@ -259,15 +270,8 @@ fn http_builder() -> reqwest::ClientBuilder {
 
 #[tokio::main]
 async fn run_worker(config_path: PathBuf) -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
-
     let config = Config::load(&config_path)?;
+    let _telemetry = telemetry::init(&config)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = http_builder();
 

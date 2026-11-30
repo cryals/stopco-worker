@@ -81,6 +81,16 @@ listen_addr = "10.8.0.1:9090"
 
 Metrics are disabled by default. The listener is available only in `worker` or `coordinator` mode, binds to the local WireGuard IP, and does not use mTLS. See [Prometheus metrics](metrics.md) for the scrape contract, metric families, and security boundary.
 
+## Logs and tracing
+
+```toml
+[observability]
+log_format = "json"
+otlp_endpoint = "http://10.8.0.1:4317"
+```
+
+Text logs and no OTLP exporter are the defaults. The endpoint is optional and must be an HTTP(S) OTLP/gRPC base URL without credentials, query, fragment, or path. See [Logs and OpenTelemetry tracing](observability.md) for propagation, privacy, and collector setup.
+
 ## Automatic updates
 
 ```toml
@@ -111,6 +121,8 @@ The leader sends one per-node incident summary, one recovery summary, and one re
 | `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
 | `metrics.enabled` | `false` |
 | `metrics.listen_addr` | `<wg_ip>:9090` when enabled |
+| `observability.log_format` | `text` |
+| `observability.otlp_endpoint` | Empty, OTLP export disabled |
 | `updates.enabled` | `true` |
 | Node `name` | `key` |
 | Node `flag` | `🛰️` |
@@ -132,6 +144,7 @@ When loading the config, Worker checks:
 - that `listen_addr` matches the local WireGuard IP and uses a non-zero port;
 - that enabled metrics use the local WireGuard IP, a non-zero port, and a different port from mTLS;
 - that metrics are not enabled in legacy `agent` mode;
+- that the OTLP endpoint is an HTTP(S) base URL without credentials, query, fragment, or path;
 - that authorized chat and user lists are not empty;
 - that heartbeat and stale intervals are positive and stale is not lower than heartbeat;
 - that the daily Speedtest quota is positive.

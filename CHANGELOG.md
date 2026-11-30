@@ -41,6 +41,7 @@
 - RU/EN performance guide with an 11-minute five-node CPU/RAM/I/O sample, sequential Ookla Speedtests, raw CSV data, and charts.
 - Reproducible Linux benchmark comparing the custom metrics handler with `metrics-exporter-prometheus`.
 - Native ARM64 release binaries, signed tarballs, architecture-aware installer validation, and architecture-aware automatic updates.
+- Optional JSON logs and OTLP/gRPC trace export with W3C `traceparent` propagation across internal mesh requests.
 
 ### Fixed
 

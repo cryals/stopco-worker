@@ -43,6 +43,7 @@ src/
   services.rs       Process, systemd and TCP checks
   speedtest.rs      Ookla CLI adapter
   telegram.rs       Bounded Telegram transport
+  telemetry.rs      JSON-логи, OTLP export и propagation W3C
   tls.rs            mTLS client/server identity
 
 deploy/             PKI generator, installer, systemd units

@@ -2,7 +2,7 @@ use crate::{
     config::{Config, Mode},
     metrics,
     models::{now_timestamp, Command, CommandKind, CommandResult, Heartbeat},
-    services, speedtest,
+    services, speedtest, telemetry,
 };
 use anyhow::{Context, Result};
 use futures::future::join_all;
@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::time::interval;
+use tracing::Instrument;
 
 #[derive(Clone)]
 pub struct Agent {
@@ -116,19 +117,23 @@ impl Agent {
             return Ok(());
         }
         let targets_len = targets.len();
-        let futures = targets.into_iter().map(|(node, base)| async move {
-            let result = self
-                .client
-                .post(format!("{base}/api/v1/ingest"))
-                .json(heartbeat)
-                .timeout(Duration::from_secs(6))
-                .send()
-                .await;
-            match result {
-                Ok(response) if response.status() == StatusCode::OK => Ok(node),
-                Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
-                Err(error) => Err(format!("{node}: {error}")),
+        let futures = targets.into_iter().map(|(node, base)| {
+            let span =
+                tracing::info_span!("heartbeat_replicate", node = %node, otel.kind = "client");
+            async move {
+                let request = telemetry::inject_trace_context(
+                    self.client
+                        .post(format!("{base}/api/v1/ingest"))
+                        .json(heartbeat),
+                );
+                let result = request.timeout(Duration::from_secs(6)).send().await;
+                match result {
+                    Ok(response) if response.status() == StatusCode::OK => Ok(node),
+                    Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
+                    Err(error) => Err(format!("{node}: {error}")),
+                }
             }
+            .instrument(span)
         });
         let results = join_all(futures).await;
         let failures = results
@@ -183,17 +188,14 @@ impl Agent {
     }
 
     async fn poll_command(&self) -> Option<Command> {
-        let futures = self
-            .config
-            .peer_urls()
-            .into_iter()
-            .map(|(node, base)| async move {
-                let response = self
-                    .client
-                    .get(format!("{base}/api/v1/commands/{}", self.config.node_name))
-                    .timeout(Duration::from_secs(6))
-                    .send()
-                    .await;
+        let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
+            let span = tracing::info_span!("command_poll", node = %node, otel.kind = "client");
+            async move {
+                let request = telemetry::inject_trace_context(
+                    self.client
+                        .get(format!("{base}/api/v1/commands/{}", self.config.node_name)),
+                );
+                let response = request.timeout(Duration::from_secs(6)).send().await;
                 match response {
                     Ok(response) if response.status() == StatusCode::NO_CONTENT => Ok(None),
                     Ok(response) if response.status().is_success() => response
@@ -204,7 +206,9 @@ impl Agent {
                     Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
                     Err(error) => Err(format!("{node}: {error}")),
                 }
-            });
+            }
+            .instrument(span)
+        });
         let mut best: Option<Command> = None;
         for result in join_all(futures).await {
             match result {
@@ -251,17 +255,22 @@ impl Agent {
         loop {
             let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
                 let payload = payload.clone();
+                let span =
+                    tracing::info_span!("speedtest_result", node = %node, otel.kind = "client");
                 async move {
-                    let response = self
-                        .client
-                        .post(format!("{base}/api/v1/results"))
-                        .json(&payload)
+                    let request = telemetry::inject_trace_context(
+                        self.client
+                            .post(format!("{base}/api/v1/results"))
+                            .json(&payload),
+                    );
+                    let response = request
                         .timeout(Duration::from_secs(6))
                         .send()
                         .await
                         .with_context(|| format!("send speedtest result to {node}"))?;
                     Ok::<_, anyhow::Error>((node, response.status()))
                 }
+                .instrument(span)
             });
             let mut acknowledged = false;
             for result in join_all(futures).await {
