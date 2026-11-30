@@ -47,7 +47,10 @@ async fn metrics() -> impl axum::response::IntoResponse {
          # TYPE stopco_speedtest_upload_mbps gauge\n\
          stopco_speedtest_upload_mbps {upload}\n"
     );
-    ([("content-type", "text/plain; version=0.0.4; charset=utf-8")], body)
+    (
+        [("content-type", "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
 }
 
 #[tokio::main]
