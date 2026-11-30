@@ -330,19 +330,24 @@ Stop the leader and wait for `became leader` on another node. Then start the old
 
 ## Rollback
 
-1. Stop all workers.
-2. Restore the configs from the backup created before enrollment:
+**1. Stop all workers.**
 
-   ```bash
-   rm -rf "$HOME/stopco-mesh/configs"
-   cp -a "$BACKUP" "$HOME/stopco-mesh/configs"
-   ```
+**2. Restore the configs from the backup created before enrollment:**
 
-3. Copy the restored configs to every existing node.
-4. Remove the new node's WireGuard peer from the existing hosts.
-5. Stop and remove the worker on the new node.
-6. Start the existing workers.
-7. Verify the mTLS matrix and `/status`.
+```bash
+rm -rf "$HOME/stopco-mesh/configs"
+cp -a "$BACKUP" "$HOME/stopco-mesh/configs"
+```
+
+**3. Copy the restored configs to every existing node.**
+
+**4. Remove the new node's WireGuard peer from the existing hosts.**
+
+**5. Stop and remove the worker on the new node.**
+
+**6. Start the existing workers.**
+
+**7. Verify the mTLS matrix and `/status`.**
 
 The new node's certificate can be considered disabled once its `client_cert_sha256` has been removed from all configs. The current model has no separate CRL or OCSP.
 
