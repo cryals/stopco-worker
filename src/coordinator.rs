@@ -431,7 +431,9 @@ impl Coordinator {
             nodes.push(prometheus::NodeSnapshot {
                 node_id: definition.key.clone(),
                 up,
-                heartbeat: runtime.and_then(|runtime| runtime.heartbeat.as_ref()).cloned(),
+                heartbeat: runtime
+                    .and_then(|runtime| runtime.heartbeat.as_ref())
+                    .cloned(),
                 tunnels,
             });
         }

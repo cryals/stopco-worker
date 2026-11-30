@@ -4,9 +4,9 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use axum::{
+    extract::State,
     response::IntoResponse,
     routing::{get, Router},
-    State,
 };
 use std::{fmt::Write as _, net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -192,7 +192,11 @@ pub(crate) fn render(snapshot: &Snapshot) -> String {
     line!("# HELP stopco_speedtest_timestamp_seconds Last Speedtest Unix timestamp.");
     line!("# TYPE stopco_speedtest_timestamp_seconds gauge");
     for node in &snapshot.nodes {
-        let Some(result) = node.heartbeat.as_ref().and_then(|heartbeat| heartbeat.speedtest.as_ref()) else {
+        let Some(result) = node
+            .heartbeat
+            .as_ref()
+            .and_then(|heartbeat| heartbeat.speedtest.as_ref())
+        else {
             continue;
         };
         let node_id = escape_label(&node.node_id);

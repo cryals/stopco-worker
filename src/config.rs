@@ -452,9 +452,8 @@ impl Config {
         }
         if self.metrics.enabled {
             if matches!(self.mode, Mode::Agent) {
-                errors.push(
-                    "metrics are only supported in worker or coordinator mode.".to_string(),
-                );
+                errors
+                    .push("metrics are only supported in worker or coordinator mode.".to_string());
             }
             match self.metrics.listen_addr.parse::<std::net::SocketAddr>() {
                 Ok(address) => {
@@ -474,7 +473,8 @@ impl Config {
                     }
                     if self.listen_addr.parse::<std::net::SocketAddr>().ok() == Some(address) {
                         errors.push(
-                            "metrics.listen_addr must differ from the mTLS listen_addr.".to_string(),
+                            "metrics.listen_addr must differ from the mTLS listen_addr."
+                                .to_string(),
                         );
                     }
                 }
