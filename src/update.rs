@@ -203,6 +203,7 @@ async fn perform_update(config: &Config, client: &Client) -> Result<()> {
         MAX_SIGNATURE_BYTES,
     )
     .await?;
+    make_executable(&binary_path)?;
     verify_signature(&binary_path, &signature_path, Path::new(PUBLIC_KEY_PATH))?;
     let candidate = binary_version(&binary_path)?;
     if candidate != latest {
@@ -354,6 +355,16 @@ fn verify_asset_digest(path: &Path, expected: &str) -> Result<()> {
     let actual = hex::encode(sha2::Sha256::digest(&bytes));
     if !expected.eq_ignore_ascii_case(&actual) {
         bail!("SHA-256 digest mismatch");
+    }
+    Ok(())
+}
+
+fn make_executable(_path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(_path, fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("make {} executable", _path.display()))?;
     }
     Ok(())
 }

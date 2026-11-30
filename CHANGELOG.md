@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.5] - 2026-11-30
+
+### Fixed
+
+- Downloaded update candidates are made executable before version validation and installation.
+
 ## [0.5.4] - 2026-11-30
 
 ### Fixed
@@ -168,4 +174,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.5...HEAD
