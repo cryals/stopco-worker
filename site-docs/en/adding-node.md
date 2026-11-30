@@ -37,6 +37,7 @@ scp root@DE1_PUBLIC_IP:/etc/stopco-worker/config.toml \
 scp root@SE1_PUBLIC_IP:/etc/stopco-worker/config.toml \
   "$HOME/stopco-mesh/configs/SE-1.toml"
 chmod 600 "$HOME/stopco-mesh/configs/"*.toml
+```
 
 Create a backup before enrollment:
 
