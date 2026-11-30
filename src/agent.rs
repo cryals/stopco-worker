@@ -1,5 +1,5 @@
 use crate::{
-    config::Config,
+    config::{Config, Mode},
     metrics,
     models::{now_timestamp, Command, CommandKind, CommandResult, Heartbeat},
     services, speedtest,
@@ -111,11 +111,12 @@ impl Agent {
     }
 
     async fn post_heartbeat_all(&self, heartbeat: &Heartbeat) -> Result<()> {
-        let peers = self.config.peer_urls();
-        if peers.is_empty() {
+        let targets = self.heartbeat_targets();
+        if targets.is_empty() {
             return Ok(());
         }
-        let futures = peers.into_iter().map(|(node, base)| async move {
+        let targets_len = targets.len();
+        let futures = targets.into_iter().map(|(node, base)| async move {
             let result = self
                 .client
                 .post(format!("{base}/api/v1/ingest"))
@@ -134,10 +135,21 @@ impl Agent {
             .into_iter()
             .filter_map(Result::err)
             .collect::<Vec<_>>();
-        if failures.len() == self.config.nodes.len() - 1 {
-            anyhow::bail!("all peers failed: {}", failures.join("; "));
+        if failures.len() == targets_len {
+            anyhow::bail!("all heartbeat targets failed: {}", failures.join("; "));
         }
         Ok(())
+    }
+
+    fn heartbeat_targets(&self) -> Vec<(String, String)> {
+        let mut targets = self.config.peer_urls();
+        if matches!(self.config.mode, Mode::Worker | Mode::Coordinator) {
+            targets.push((
+                self.config.node_name.clone(),
+                format!("https://{}", self.config.listen_addr),
+            ));
+        }
+        targets
     }
 
     async fn command_loop(self) -> Result<()> {
@@ -296,5 +308,38 @@ mod tests {
         let bounded = bounded_error(&message);
         assert!(bounded.len() <= 500);
         assert!(message.starts_with(&bounded));
+    }
+
+    #[test]
+    fn worker_heartbeats_include_its_local_coordinator() {
+        let config = Config::parse(include_str!("../deploy/config.example.toml"))
+            .expect("parse worker config");
+        let agent = Agent::new(config, Client::new());
+        let targets = agent.heartbeat_targets();
+        assert_eq!(targets.len(), 5);
+        assert!(targets.contains(&("DE-1".to_string(), "https://10.8.0.1:8787".to_string())));
+    }
+
+    #[test]
+    fn single_node_worker_still_has_one_heartbeat_target() {
+        let config = Config::parse(include_str!("../deploy/config.minimal.toml"))
+            .expect("parse minimal config");
+        let agent = Agent::new(config, Client::new());
+        assert_eq!(agent.heartbeat_targets().len(), 1);
+    }
+
+    #[test]
+    fn legacy_agent_does_not_send_heartbeats_to_itself() {
+        let text = format!(
+            "mode = \"agent\"\n{}",
+            include_str!("../deploy/config.example.toml")
+        );
+        let config = Config::parse(&text).expect("parse agent config");
+        let agent = Agent::new(config, Client::new());
+        assert_eq!(agent.heartbeat_targets().len(), 4);
+        assert!(agent
+            .heartbeat_targets()
+            .iter()
+            .all(|(node, _)| node != "DE-1"));
     }
 }
