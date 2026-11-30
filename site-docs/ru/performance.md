@@ -69,6 +69,32 @@ RU-1 и RU-2 завершились с первой повторной попы�
 
 ![Ookla Speedtest по нодам](../assets/speedtest.svg)
 
+## Benchmark Prometheus-handler
+
+Замер сделан на DE-1 30 ноября 2026 года с Rust 1.100.1. Оба example-сервера отдавали одни и те же восемь семейств метрик и обновляли значения раз в секунду. Каждый вариант запускался два раза в обратном порядке. Один раунд включал 5 секунд baseline и 60 секунд нагрузки с 10 scrapes/s по одному постоянному HTTP/1.1-соединению: 600 scrapes за раунд, 1 200 на вариант, ошибок нет.
+
+| Вариант | CPU avg, % ядра | RSS avg | Private RSS avg | Scrape avg | Scrape p95 | Example binary |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Собственный Axum-handler | 0,130% | 1,29 MiB | 1,16 MiB | 0,461 ms | 0,608 ms | 938,7 KiB |
+| `metrics-exporter-prometheus` | 0,231% | 1,23 MiB | 1,11 MiB | 0,559 ms | 0,722 ms | 823,9 KiB |
+
+Собственный handler использовал на 44% меньше CPU и имел среднюю scrape latency на 17% ниже. Exporter занял на 64 KiB меньше RSS и дал example-бинарник на 115 KiB меньше. При заданной нагрузке разница CPU составляет 0,10 процентного пункта одного ядра, а разница памяти мала относительно лимита сервиса 128 MiB. Выбран собственный handler: он не добавляет runtime-зависимость и дешевле по scrape cost. Компромисс по RSS зафиксирован явно.
+
+Повторить benchmark на Linux-хосте:
+
+```bash
+cargo build --release --example metrics_custom
+python3 scripts/benchmark-metrics.py \
+  --binary-dir target/release/examples \
+  --output metrics-benchmark.json \
+  --duration 60 \
+  --baseline-seconds 5 \
+  --scrapes-per-second 10 \
+  --rounds 2
+```
+
+Сырые samples и окружение: [metrics-benchmark.json](../assets/measurements/metrics-benchmark.json).
+
 ## Как читать цифры
 
 - `cpu_one_core_percent = 100%` означает одно полностью загруженное ядро. На однованных RU/PL это также 100% CPU хоста.
