@@ -66,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
             TERM.store(1_796_000_000 + value, Ordering::Relaxed);
             DOWNLOAD.store(7_000_000 + value % 100_000, Ordering::Relaxed);
             UPLOAD.store(3_000_000 + value % 100_000, Ordering::Relaxed);
-            LEADER.store(value % 2 == 0, Ordering::Relaxed);
+            LEADER.store(value.is_multiple_of(2), Ordering::Relaxed);
         }
     });
     let app = Router::new().route("/metrics", get(metrics));
