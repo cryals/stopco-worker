@@ -118,7 +118,8 @@ impl Agent {
         }
         let targets_len = targets.len();
         let futures = targets.into_iter().map(|(node, base)| {
-            let span = tracing::info_span!("heartbeat_replicate", node = %node, otel.kind = "client");
+            let span =
+                tracing::info_span!("heartbeat_replicate", node = %node, otel.kind = "client");
             async move {
                 let request = telemetry::inject_trace_context(
                     self.client
@@ -187,33 +188,27 @@ impl Agent {
     }
 
     async fn poll_command(&self) -> Option<Command> {
-        let futures = self
-            .config
-            .peer_urls()
-            .into_iter()
-            .map(|(node, base)| {
-                let span = tracing::info_span!("command_poll", node = %node, otel.kind = "client");
-                async move {
-                    let request = telemetry::inject_trace_context(
-                        self.client.get(format!(
-                            "{base}/api/v1/commands/{}",
-                            self.config.node_name
-                        )),
-                    );
-                    let response = request.timeout(Duration::from_secs(6)).send().await;
-                    match response {
-                        Ok(response) if response.status() == StatusCode::NO_CONTENT => Ok(None),
-                        Ok(response) if response.status().is_success() => response
-                            .json::<Command>()
-                            .await
-                            .map(Some)
-                            .map_err(|error| format!("{node}: {error}")),
-                        Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
-                        Err(error) => Err(format!("{node}: {error}")),
-                    }
+        let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
+            let span = tracing::info_span!("command_poll", node = %node, otel.kind = "client");
+            async move {
+                let request = telemetry::inject_trace_context(
+                    self.client
+                        .get(format!("{base}/api/v1/commands/{}", self.config.node_name)),
+                );
+                let response = request.timeout(Duration::from_secs(6)).send().await;
+                match response {
+                    Ok(response) if response.status() == StatusCode::NO_CONTENT => Ok(None),
+                    Ok(response) if response.status().is_success() => response
+                        .json::<Command>()
+                        .await
+                        .map(Some)
+                        .map_err(|error| format!("{node}: {error}")),
+                    Ok(response) => Err(format!("{node}: HTTP {}", response.status())),
+                    Err(error) => Err(format!("{node}: {error}")),
                 }
-                .instrument(span)
-            });
+            }
+            .instrument(span)
+        });
         let mut best: Option<Command> = None;
         for result in join_all(futures).await {
             match result {
@@ -260,7 +255,8 @@ impl Agent {
         loop {
             let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
                 let payload = payload.clone();
-                let span = tracing::info_span!("speedtest_result", node = %node, otel.kind = "client");
+                let span =
+                    tracing::info_span!("speedtest_result", node = %node, otel.kind = "client");
                 async move {
                     let request = telemetry::inject_trace_context(
                         self.client

@@ -81,6 +81,16 @@ listen_addr = "10.8.0.1:9090"
 
 По умолчанию метрики выключены. Listener работает только в режимах `worker` и `coordinator`, привязывается к локальному WireGuard IP и не использует mTLS. Контракт scrape, семейства метрик и граница доверии описаны в [метриках Prometheus](metrics.md).
 
+## Логи и трассировка
+
+```toml
+[observability]
+log_format = "json"
+otlp_endpoint = "http://10.8.0.1:4317"
+```
+
+По умолчанию включены текстовые логи, а OTLP exporter выключен. Endpoint необязателен и должен быть HTTP(S) OTLP/gRPC base URL без credentials, query, fragment или path. Propagation, приватность и настройка коллектора описаны в [логах и трассировке OpenTelemetry](observability.md).
+
 ## Автообновление
 
 ```toml
@@ -111,6 +121,8 @@ enabled = true
 | `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
 | `metrics.enabled` | `false` |
 | `metrics.listen_addr` | `<wg_ip>:9090`, если метрики включены |
+| `observability.log_format` | `text` |
+| `observability.otlp_endpoint` | Пусто, OTLP export выключен |
 | `updates.enabled` | `true` |
 | Node `name` | `key` |
 | Node `flag` | `🛰️` |
@@ -132,6 +144,7 @@ enabled = true
 - совпадение `listen_addr` с локальным WireGuard IP и ненулевой port;
 - локальный WireGuard IP, ненулевой port и отдельный port от mTLS для включённых метрик;
 - запрет метрик в legacy-режиме `agent`;
+- HTTP(S) base URL без credentials, query, fragment или path для OTLP endpoint;
 - непустые списки authorized chats и authorized users;
 - положительные heartbeat и stale intervals, stale не меньше heartbeat;
 - положительную дневную квоту Speedtest.

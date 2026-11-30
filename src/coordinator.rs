@@ -9,6 +9,7 @@ use crate::{
     },
     prometheus,
     telegram::TelegramClient,
+    telemetry,
     tls::{self, ServerIdentity},
 };
 use anyhow::{Context, Result};
@@ -507,12 +508,11 @@ impl Coordinator {
             let futures = self.config.peer_urls().into_iter().map(|(node, base)| {
                 let client = client.clone();
                 let gossip = gossip.clone();
-                let span = tracing::info_span!("gossip_replicate", node = %node, otel.kind = "client");
+                let span =
+                    tracing::info_span!("gossip_replicate", node = %node, otel.kind = "client");
                 async move {
                     let request = telemetry::inject_trace_context(
-                        client
-                            .post(format!("{base}/api/v1/gossip"))
-                            .json(&gossip),
+                        client.post(format!("{base}/api/v1/gossip")).json(&gossip),
                     );
                     request
                         .timeout(Duration::from_secs(5))
@@ -672,9 +672,7 @@ impl Coordinator {
             let span = tracing::info_span!("vote_request", node = %node, otel.kind = "client");
             async move {
                 let request = telemetry::inject_trace_context(
-                    client
-                        .post(format!("{base}/api/v1/vote"))
-                        .json(&request),
+                    client.post(format!("{base}/api/v1/vote")).json(&request),
                 );
                 let response = request
                     .timeout(Duration::from_secs(3))

@@ -82,6 +82,7 @@ nav:
       - Безопасность: ru/security.md
       - Эксплуатация: ru/operations.md
       - Метрики Prometheus: ru/metrics.md
+      - Логи и трассировка: ru/observability.md
       - Производительность: ru/performance.md
       - Внутренний API: ru/api.md
       - Разработка и релизы: ru/contributing.md
@@ -96,6 +97,7 @@ nav:
       - Security: en/security.md
       - Operations: en/operations.md
       - Prometheus metrics: en/metrics.md
+      - Logs and tracing: en/observability.md
       - Performance: en/performance.md
       - Internal API: en/api.md
       - Development and releases: en/contributing.md

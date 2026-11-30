@@ -1,5 +1,5 @@
 use crate::config::{Config, LogFormat};
-use anyhow::{Context, Result};
+use anyhow::{Context as _, Result};
 use opentelemetry::{
     global,
     propagation::{Extractor, Injector},
@@ -27,8 +27,7 @@ impl Drop for TelemetryGuard {
 }
 
 pub(crate) fn init(config: &Config) -> Result<TelemetryGuard> {
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let provider = if config.observability.otlp_endpoint.is_empty() {
         None
     } else {
@@ -90,22 +89,15 @@ pub(crate) fn init(config: &Config) -> Result<TelemetryGuard> {
 }
 
 fn build_provider(config: &Config) -> Result<SdkTracerProvider> {
-    let endpoint = format!(
-        "{}/v1/traces",
-        config.observability.otlp_endpoint.trim_end_matches('/')
-    );
     let exporter = opentelemetry_otlp::SpanExporter::builder()
-        .with_http()
-        .with_endpoint(endpoint)
+        .with_tonic()
+        .with_endpoint(config.observability.otlp_endpoint.trim_end_matches('/'))
         .with_timeout(Duration::from_secs(3))
         .build()
         .context("build OTLP span exporter")?;
     let resource = Resource::builder()
         .with_service_name("stopco-worker")
-        .with_attribute(KeyValue::new(
-            "service.version",
-            env!("CARGO_PKG_VERSION"),
-        ))
+        .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")))
         .with_attribute(KeyValue::new("node_id", config.node_name.clone()))
         .build();
     Ok(SdkTracerProvider::builder()
@@ -114,9 +106,7 @@ fn build_provider(config: &Config) -> Result<SdkTracerProvider> {
         .build())
 }
 
-pub(crate) fn inject_trace_context(
-    request: reqwest::RequestBuilder,
-) -> reqwest::RequestBuilder {
+pub(crate) fn inject_trace_context(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     let mut headers = HeaderMap::new();
     global::get_text_map_propagator(|propagator| {
         propagator.inject_context(&Context::current(), &mut HeaderInjector(&mut headers));
@@ -215,7 +205,7 @@ mod tests {
     fn otlp_provider_builds_without_exporting() {
         let text = include_str!("../deploy/config.minimal.toml").replace(
             "[[nodes]]",
-            "[observability]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\n[[nodes]]",
+            "[observability]\notlp_endpoint = \"http://127.0.0.1:4317\"\n\n[[nodes]]",
         );
         let config = Config::parse(&text).expect("parse OTLP config");
         let provider = build_provider(&config).expect("build OTLP provider");
