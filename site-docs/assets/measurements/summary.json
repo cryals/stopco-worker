@@ -1,0 +1,112 @@
+{
+  "DE-1": {
+    "samples": 133,
+    "duration_seconds": 660.0,
+    "cpu_one_core_avg_percent": 0.4206015037593985,
+    "cpu_one_core_p95_percent": 0.594,
+    "cpu_one_core_max_percent": 0.703,
+    "cpu_host_avg_percent": 0.10511278195488723,
+    "cpu_host_max_percent": 0.176,
+    "memory_current_avg_mib": 3.2537300281954886,
+    "memory_current_max_mib": 3.40234375,
+    "memory_peak_mib": 3.40234375,
+    "tasks_max": 3,
+    "read_bytes": 0,
+    "write_bytes": 0,
+    "speedtest": {
+      "download_mbps": 964.251376,
+      "upload_mbps": 975.785528,
+      "ping_ms": 0.099,
+      "url": "https://www.speedtest.net/result/c/e3b4cef8-7e94-49fa-8ce7-7411d29f5172",
+      "elapsed_seconds": 16.0
+    }
+  },
+  "PL-1": {
+    "samples": 132,
+    "duration_seconds": 660.0,
+    "cpu_one_core_avg_percent": 0.9057499999999999,
+    "cpu_one_core_p95_percent": 1.387,
+    "cpu_one_core_max_percent": 2.507,
+    "cpu_host_avg_percent": 0.9057499999999999,
+    "cpu_host_max_percent": 2.507,
+    "memory_current_avg_mib": 2.882575757575758,
+    "memory_current_max_mib": 3.7265625,
+    "memory_peak_mib": 5.73828125,
+    "tasks_max": 3,
+    "read_bytes": 0,
+    "write_bytes": 0,
+    "speedtest": {
+      "download_mbps": 7300.445016,
+      "upload_mbps": 9747.8688,
+      "ping_ms": 1.76,
+      "url": "https://www.speedtest.net/result/c/50a09d6b-9709-4790-9a8b-00f14488a3c7",
+      "elapsed_seconds": 21.0
+    }
+  },
+  "RU-1": {
+    "samples": 132,
+    "duration_seconds": 659.0,
+    "cpu_one_core_avg_percent": 0.5261742424242424,
+    "cpu_one_core_p95_percent": 0.83,
+    "cpu_one_core_max_percent": 0.883,
+    "cpu_host_avg_percent": 0.5261742424242424,
+    "cpu_host_max_percent": 0.883,
+    "memory_current_avg_mib": 2.672378077651515,
+    "memory_current_max_mib": 2.70703125,
+    "memory_peak_mib": 3.79296875,
+    "tasks_max": 2,
+    "read_bytes": 0,
+    "write_bytes": 0,
+    "speedtest": {
+      "download_mbps": 13210.336088,
+      "upload_mbps": 3026.174584,
+      "ping_ms": 5.95,
+      "url": "https://www.speedtest.net/result/c/53bb2e12-263f-4a46-9096-cce6e85a1796",
+      "elapsed_seconds": 27.0
+    }
+  },
+  "RU-2": {
+    "samples": 132,
+    "duration_seconds": 660.0,
+    "cpu_one_core_avg_percent": 0.49059848484848484,
+    "cpu_one_core_p95_percent": 0.785,
+    "cpu_one_core_max_percent": 1.391,
+    "cpu_host_avg_percent": 0.49059848484848484,
+    "cpu_host_max_percent": 1.391,
+    "memory_current_avg_mib": 3.053000710227273,
+    "memory_current_max_mib": 3.09765625,
+    "memory_peak_mib": 4.19921875,
+    "tasks_max": 2,
+    "read_bytes": 0,
+    "write_bytes": 0,
+    "speedtest": {
+      "download_mbps": 6764.14088,
+      "upload_mbps": 2999.118504,
+      "ping_ms": 6.308,
+      "url": "https://www.speedtest.net/result/c/71f1db3f-6680-4ea9-bb3b-f426060b8965",
+      "elapsed_seconds": 55.0
+    }
+  },
+  "SE-1": {
+    "samples": 131,
+    "duration_seconds": 660.0,
+    "cpu_one_core_avg_percent": 1.5282900763358778,
+    "cpu_one_core_p95_percent": 2.592,
+    "cpu_one_core_max_percent": 5.031,
+    "cpu_host_avg_percent": 0.7641068702290076,
+    "cpu_host_max_percent": 2.515,
+    "memory_current_avg_mib": 2.775017891221374,
+    "memory_current_max_mib": 2.93359375,
+    "memory_peak_mib": 2.93359375,
+    "tasks_max": 3,
+    "read_bytes": 0,
+    "write_bytes": 0,
+    "speedtest": {
+      "download_mbps": 3521.07984,
+      "upload_mbps": 1932.533672,
+      "ping_ms": 30.139,
+      "url": "https://www.speedtest.net/result/c/7305b476-df06-4613-80f8-05cadb792d42",
+      "elapsed_seconds": 32.0
+    }
+  }
+}

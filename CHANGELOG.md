@@ -4,9 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- RU/EN performance guide with an 11-minute five-node CPU/RAM/I/O sample, sequential Ookla Speedtests, raw CSV data, and charts.
+
 ### Fixed
 
 - Installer validates Linux x86-64 ELF with standard `od`, removing the optional `readelf` dependency.
+- Resource sampler resolves the systemd cgroup through `/proc/<MainPID>/cgroup`.
 
 ## [0.5.5] - 2026-11-30
 

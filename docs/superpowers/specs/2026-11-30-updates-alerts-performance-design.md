@@ -19,7 +19,8 @@ Target release: `v0.5.0`
 - Install a root-owned systemd service and persistent timer. The timer fires at `05:00 Europe/Moscow`; the updater applies a deterministic 0-14 minute per-node jitter.
 - Add `[updates] enabled = true` to the existing configuration. When false, the updater exits successfully without network access or service changes.
 - The updater accepts only stable, non-draft, non-prerelease GitHub releases for `cryals/stopco-worker` and the existing `x86_64-unknown-linux-gnu` target.
-- Download the binary and detached Ed25519 signature over HTTPS with redirects disabled and strict size limits. Verify the signature with the pinned `deploy/release-signing.pub` key before installation.
+- Download the binary and detached Ed25519 signature over HTTPS with strict size limits and redirects restricted to GitHub's API, release, and asset CDN hosts. Verify the GitHub-provided SHA-256 digest of each asset, then verify the signature natively with `ring` and the pinned `deploy/release-signing.pub` key before installation.
+- Build Linux x86_64 releases on Ubuntu 22.04 and reject binaries requiring glibc newer than 2.35.
 - Validate the candidate with `--version`, compare semantic versions, preserve the previous binary, replace atomically, restart `stopco-worker.service`, and require a healthy service plus successful mTLS `/health` before success.
 - On any failure, restore the previous binary, restart the service, and report the rollback result. Never install an unsigned or older binary.
 - Send one concise post-update success/failure Telegram message per node. Jitter prevents simultaneous restarts and message bursts.

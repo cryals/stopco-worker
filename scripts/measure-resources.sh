@@ -16,8 +16,14 @@ if [[ "$DURATION" -lt 10 || "$INTERVAL" -lt 1 ]]; then
 fi
 
 umask 077
-CGROUP="$(systemctl show "$SERVICE" -p ControlGroup --value)"
-if [[ -z "$CGROUP" || ! -d "$CGROUP" ]]; then
+MAIN_PID="$(systemctl show "$SERVICE" -p MainPID --value)"
+if [[ ! "$MAIN_PID" =~ ^[0-9]+$ || "$MAIN_PID" -eq 0 || ! -r "/proc/$MAIN_PID/cgroup" ]]; then
+  echo "Cannot locate the stopco-worker main process." >&2
+  exit 1
+fi
+CGROUP_REL="$(awk -F: '$1 == "0" {print $3; exit}' "/proc/$MAIN_PID/cgroup")"
+CGROUP="/sys/fs/cgroup${CGROUP_REL}"
+if [[ -z "$CGROUP_REL" || ! -d "$CGROUP" ]]; then
   echo "Cannot locate the stopco-worker systemd cgroup." >&2
   exit 1
 fi

@@ -15,7 +15,8 @@ Stopco Worker monitors nodes, tunnels and proxies in a distributed network. Ever
 - Telegram commands `/start`, `/ping`, `/status` and restricted `/speedtest`.
 - Nightly Ookla Speedtests at 00:00 Europe/Moscow.
 - Unprivileged systemd service without Docker socket access.
-- Ed25519-signed releases and installer signature verification.
+- Ed25519-signed releases, SHA-256 digests, and automatic updates at 05:00 Moscow time with rollback.
+- Aggregated Telegram alerts, reminders, and rate limits.
 - One-command node enrollment with certificates, fingerprint and a join bundle.
 
 ## Quick start
@@ -27,7 +28,7 @@ cd stopco-worker
 cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
-Installation requires Linux x86_64, systemd, OpenSSL 3, WireGuard and the official Ookla CLI. See [build and quick start](quick-start.md) for the full procedure.
+Installation requires Linux x86_64 with glibc 2.35+, systemd, OpenSSL 3, WireGuard and the official Ookla CLI. See [build and quick start](quick-start.md) for the full procedure.
 
 ## Mesh
 
@@ -43,6 +44,7 @@ Installation requires Linux x86_64, systemd, OpenSSL 3, WireGuard and the offici
 | [Deployment](deployment.md) | Systemd, rollout, rollback and failover |
 | [Security](security.md) | Threat model, secrets and supply chain |
 | [Operations](operations.md) | Telegram, logs and diagnostics |
+| [Performance](performance.md) | CPU, RAM, I/O, Speedtests and raw data |
 | [Internal API](api.md) | mTLS endpoints and contracts |
 | [Development and releases](contributing.md) | Local checks, documentation site and signed releases |
 

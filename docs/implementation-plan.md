@@ -50,8 +50,10 @@
 ## 7. Packaging and deployment
 
 - [x] Unified hardened systemd unit and `worker` installer role.
-- [x] GitHub Actions release build for Linux x86_64 (`v0.4.0`).
+- [x] GitHub Actions release build for Linux x86_64 with glibc 2.35 compatibility (`v0.5.5`).
 - [x] Deploy identical signed worker bundles to all five nodes.
+- [x] Verify real GitHub auto-update, native signature/digest checks, atomic install, health, timer and no-op behavior.
+- [x] Measure 11 minutes of CPU/RAM/I/O on all five nodes with five successful sequential Ookla Speedtests.
 - [x] Verify all services, 25/25 mTLS paths and failover DE -> PL -> SE -> PL -> DE.
 - [x] Add redundant WireGuard paths through SE and direct RU-1 <-> RU-2.
 - [x] Verify controlled loss of DE, PL and SE: remaining four nodes retain connectivity and quorum.

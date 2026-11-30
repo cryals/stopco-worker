@@ -129,6 +129,7 @@ sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml
 | Systemd, rollout и откат | [Deployment](https://cryals.github.io/stopco-worker/ru/deployment/) |
 | Модель угроз и supply chain | [Security](https://cryals.github.io/stopco-worker/ru/security/) |
 | Telegram, логи и failover | [Operations](https://cryals.github.io/stopco-worker/ru/operations/) |
+| CPU, RAM, I/O и Speedtests | [Performance](https://cryals.github.io/stopco-worker/ru/performance/) |
 | mTLS endpoints | [Internal API](https://cryals.github.io/stopco-worker/ru/api/) |
 | Локальная разработка и релизы | [Contributing](https://cryals.github.io/stopco-worker/ru/contributing/) |
 

@@ -80,6 +80,7 @@ nav:
       - Развёртывание: ru/deployment.md
       - Безопасность: ru/security.md
       - Эксплуатация: ru/operations.md
+      - Производительность: ru/performance.md
       - Внутренний API: ru/api.md
       - Разработка и релизы: ru/contributing.md
   - English:
@@ -91,5 +92,6 @@ nav:
       - Deployment: en/deployment.md
       - Security: en/security.md
       - Operations: en/operations.md
+      - Performance: en/performance.md
       - Internal API: en/api.md
       - Development and releases: en/contributing.md

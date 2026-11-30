@@ -129,6 +129,7 @@ The private CA key, production configuration, tokens and operational bundles are
 | Systemd, rollout and rollback | [Deployment](https://cryals.github.io/stopco-worker/en/deployment/) |
 | Threat model and supply chain | [Security](https://cryals.github.io/stopco-worker/en/security/) |
 | Telegram, logs and failover | [Operations](https://cryals.github.io/stopco-worker/en/operations/) |
+| CPU, RAM, I/O and Speedtests | [Performance](https://cryals.github.io/stopco-worker/en/performance/) |
 | mTLS endpoints | [Internal API](https://cryals.github.io/stopco-worker/en/api/) |
 | Local development and releases | [Contributing](https://cryals.github.io/stopco-worker/en/contributing/) |
 
