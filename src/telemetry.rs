@@ -204,8 +204,8 @@ mod tests {
         assert!(request.headers().contains_key("traceparent"));
     }
 
-    #[test]
-    fn otlp_provider_builds_without_exporting() {
+    #[tokio::test]
+    async fn otlp_provider_builds_without_exporting() {
         let text = include_str!("../deploy/config.minimal.toml").replace(
             "[[nodes]]",
             "[observability]\notlp_endpoint = \"http://127.0.0.1:4317\"\n\n[[nodes]]",
