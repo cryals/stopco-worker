@@ -5,7 +5,7 @@
 ## 1. Скачайте release
 
 ```bash
-VERSION=v0.6.0
+VERSION=v0.6.1
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
 chmod +x stopco-worker

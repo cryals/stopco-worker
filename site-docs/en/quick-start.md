@@ -5,7 +5,7 @@ The clearest path with explanations is [Simple setup](simple-setup.md). This pag
 ## 1. Download the release
 
 ```bash
-VERSION=v0.6.0
+VERSION=v0.6.1
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
 chmod +x stopco-worker

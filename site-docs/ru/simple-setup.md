@@ -13,7 +13,7 @@
 На сервере:
 
 ```bash
-VERSION=v0.6.0
+VERSION=v0.6.1
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
 chmod +x stopco-worker
@@ -243,6 +243,10 @@ proxy API refreshed
 ### `stale_after_secs must be at least heartbeat_interval_secs`
 
 Увеличьте `stale_after_secs` или удалите обе строки, чтобы использовать defaults `15` и `45`.
+
+### `without control characters` или `port 0`
+
+В поле мог попасть невидимый символ из мессенджера. Удалите строку и впишите её заново без копирования форматирования. Для URL используйте обычный порт, например `443`, а не `0`.
 
 ### Сервис запущен, но бот молчит
 
