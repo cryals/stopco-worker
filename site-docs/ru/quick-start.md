@@ -6,8 +6,13 @@
 
 ```bash
 VERSION=v0.6.1
-curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
-curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
+case "$(uname -m)" in
+  x86_64|amd64) asset=stopco-worker ;;
+  aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+curl -fLo stopco-worker "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/${asset}"
+curl -fLo stopco-worker.sig "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/${asset}.sig"
 chmod +x stopco-worker
 
 git clone https://github.com/cryals/stopco-worker.git
@@ -89,7 +94,7 @@ proxy API refreshed
 
 Это необязательно. Готовый binary уже есть в Releases.
 
-Нужны Rust 1.88+, Cargo, Git и Linux x86_64 toolchain с linker.
+Нужны Rust 1.88+, Cargo, Git и Linux toolchain с linker для вашего target. Релизы поддерживают x86_64 и ARM64.
 
 ```bash
 cargo fmt --all -- --check

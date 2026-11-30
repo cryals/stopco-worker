@@ -19,11 +19,11 @@
 | --- | --- | --- | --- |
 | Majority vote, durable terms, leader lease и preemption | WireGuard IP + SHA-256 fingerprint клиентского сертификата | Authorized Speedtest chats, persistent quota, bounded queue | Ed25519-подписи бинарника и tarball, проверка installer |
 | Heartbeat, gossip, commands и results на каждой ноде | Приватный CA и уникальные сертификаты нод | Body caps, timeouts, connection и peer rate limits | Pinned Actions, `cargo audit`, `cargo deny`, private repo secrets |
-| Резервные WireGuard-пути и failover после потери лидера | Term fencing отклоняет stale команды | Unprivileged systemd user без Docker socket | Воспроизводимая Linux x86_64 release-сборка |
+| Резервные WireGuard-пути и failover после потери лидера | Term fencing отклоняет stale команды | Unprivileged systemd user без Docker socket | Воспроизводимые Linux x86_64 и ARM64 release-сборки |
 
 ## Быстрый старт
 
-Требования: Rust 1.88+, Linux x86_64 с glibc 2.35+ для release, Git, systemd, OpenSSL 3 и curl.
+Требования: Rust 1.88+, Linux x86_64 или ARM64 с glibc 2.35+, Git, systemd, OpenSSL 3 и curl.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git
@@ -39,6 +39,8 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
 Готовый файл: `target/x86_64-unknown-linux-gnu/release/stopco-worker`.
+
+Для ARM64 установите `gcc-aarch64-linux-gnu`, добавьте Rust target и соберите с `CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --locked --target aarch64-unknown-linux-gnu`.
 
 ## Установка
 
@@ -70,7 +72,7 @@ Installer создаёт пользователя `stopco-worker`, выстав�
 enabled = true
 ```
 
-Timer запускает signed update в 05:00 МСК с jitter до 14 минут. Проверяются Ed25519-подпись, версия и mTLS health. При `enabled = false` timer завершается без сети и изменений. Команда для ручного запуска:
+Timer запускает signed update в 05:00 МСК с jitter до 14 минут. Updater выбирает asset для x86-64 или ARM64, затем проверяет Ed25519-подпись, версию, ELF architecture и mTLS health. При `enabled = false` timer завершается без сети и изменений. Команда для ручного запуска:
 
 ```bash
 sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml

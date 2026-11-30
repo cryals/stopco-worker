@@ -70,6 +70,8 @@ site-docs/          Bilingual MkDocs source
 6. Проверьте подписи binary и tarball.
 7. Разверните одинаковый hash на всех нодах.
 
+Release job собирает `x86_64-unknown-linux-gnu` и `aarch64-unknown-linux-gnu` на Ubuntu 22.04. Он проверяет ELF headers обоих файлов, запускает их через native CPU или QEMU, проверяет верхнюю границу glibc и подписывает каждый raw binary, tarball и `SHA256SUMS`. Существующие `stopco-worker` и `stopco-worker.sig` остаются путём обновления для x86-64. ARM64 использует `stopco-worker-aarch64-unknown-linux-gnu` и его `.sig`; updater выберет их автоматически.
+
 ```bash
 git tag -a v0.3.2 -m "stopco-worker v0.3.2"
 git push origin v0.3.2

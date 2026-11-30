@@ -6,8 +6,13 @@ The clearest path with explanations is [Simple setup](simple-setup.md). This pag
 
 ```bash
 VERSION=v0.6.1
-curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
-curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
+case "$(uname -m)" in
+  x86_64|amd64) asset=stopco-worker ;;
+  aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+curl -fLo stopco-worker "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/${asset}"
+curl -fLo stopco-worker.sig "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/${asset}.sig"
 chmod +x stopco-worker
 
 git clone https://github.com/cryals/stopco-worker.git
@@ -89,7 +94,7 @@ proxy API refreshed
 
 This is optional. Releases already contain a ready binary.
 
-You need Rust 1.88+, Cargo, Git, and a Linux x86_64 toolchain with a linker.
+You need Rust 1.88+, Cargo, Git, and a Linux toolchain with a linker for your target. Releases support x86_64 and ARM64.
 
 ```bash
 cargo fmt --all -- --check

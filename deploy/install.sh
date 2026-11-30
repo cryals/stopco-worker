@@ -96,9 +96,23 @@ if [[ ! "$candidate_version" =~ ^stopco-worker\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Invalid candidate version: $candidate_version" >&2
   exit 1
 fi
+case "$(uname -m)" in
+  x86_64|amd64)
+    expected_machine="3e00"
+    architecture="x86-64"
+    ;;
+  aarch64|arm64)
+    expected_machine="b700"
+    architecture="ARM64"
+    ;;
+  *)
+    echo "Unsupported installer architecture: $(uname -m)" >&2
+    exit 1
+    ;;
+esac
 elf_header="$(od -An -tx1 -N20 "$TMP_DIR/stopco-worker.new" | tr -d ' \n')"
-if [[ "${elf_header:0:8}" != "7f454c46" || "${elf_header:8:2}" != "02" || "${elf_header:36:4}" != "3e00" ]]; then
-  echo "Candidate is not a Linux x86-64 ELF binary" >&2
+if [[ "${elf_header:0:8}" != "7f454c46" || "${elf_header:8:2}" != "02" || "${elf_header:10:2}" != "01" || "${elf_header:36:4}" != "$expected_machine" ]]; then
+  echo "Candidate is not a Linux $architecture ELF binary" >&2
   exit 1
 fi
 

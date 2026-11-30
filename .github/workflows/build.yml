@@ -54,20 +54,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.0"
-          targets: x86_64-unknown-linux-gnu
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
-      - name: Validate release binary
+      - name: Install cross-compilation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user-static
+      - name: Build release binaries
         run: |
           set -euo pipefail
-          binary=target/x86_64-unknown-linux-gnu/release/stopco-worker
-          test -x "$binary"
-          "$binary" --version | grep -Eq '^stopco-worker [0-9]+\.[0-9]+\.[0-9]+$'
-          readelf -h "$binary" | grep 'X86-64' >/dev/null
-          if readelf --version-info "$binary" | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])' >/dev/null; then
-            echo "Release binary requires glibc newer than 2.35" >&2
-            exit 1
-          fi
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          cargo build --release --locked --target aarch64-unknown-linux-gnu
+      - name: Validate release binaries
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            binary="target/$target/release/stopco-worker"
+            test -x "$binary"
+            if [[ "$target" == "x86_64-unknown-linux-gnu" ]]; then
+              "$binary" --version | grep -Eq '^stopco-worker [0-9]+\.[0-9]+\.[0-9]+$'
+              readelf -h "$binary" | grep 'X86-64' >/dev/null
+            else
+              QEMU_LD_PREFIX=/usr/aarch64-linux-gnu qemu-aarch64-static "$binary" --version | grep -Eq '^stopco-worker [0-9]+\.[0-9]+\.[0-9]+$'
+              readelf -h "$binary" | grep 'AArch64' >/dev/null
+            fi
+            if readelf --version-info "$binary" | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])' >/dev/null; then
+              echo "$target requires glibc newer than 2.35" >&2
+              exit 1
+            fi
+          done
       - name: Package and sign release
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -75,20 +92,30 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p dist "$RUNNER_TEMP/signing"
-          cp target/x86_64-unknown-linux-gnu/release/stopco-worker dist/
+          cp target/x86_64-unknown-linux-gnu/release/stopco-worker dist/stopco-worker
+          cp target/aarch64-unknown-linux-gnu/release/stopco-worker dist/stopco-worker-aarch64-unknown-linux-gnu
           tar -C dist -czf stopco-worker-x86_64-unknown-linux-gnu.tar.gz stopco-worker
+          tar -C dist -czf stopco-worker-aarch64-unknown-linux-gnu.tar.gz stopco-worker-aarch64-unknown-linux-gnu
           printf '%s' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/signing/key.pem"
           trap 'shred -u "$RUNNER_TEMP/signing/key.pem"' EXIT
+          for artifact in \
+            dist/stopco-worker \
+            dist/stopco-worker-aarch64-unknown-linux-gnu \
+            stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
+            stopco-worker-aarch64-unknown-linux-gnu.tar.gz; do
+            openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
+              -in "$artifact" -out "$artifact.sig"
+            openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
+              -in "$artifact" -sigfile "$artifact.sig"
+          done
+          (cd dist && sha256sum stopco-worker stopco-worker-aarch64-unknown-linux-gnu) > SHA256SUMS
+          sha256sum \
+            stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
+            stopco-worker-aarch64-unknown-linux-gnu.tar.gz >> SHA256SUMS
           openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
-            -in dist/stopco-worker -out dist/stopco-worker.sig
-          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing/key.pem" \
-            -in stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
-            -out stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+            -in SHA256SUMS -out SHA256SUMS.sig
           openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
-            -in dist/stopco-worker -sigfile dist/stopco-worker.sig
-          openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub -rawin \
-            -in stopco-worker-x86_64-unknown-linux-gnu.tar.gz \
-            -sigfile stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+            -in SHA256SUMS -sigfile SHA256SUMS.sig
           shred -u "$RUNNER_TEMP/signing/key.pem"
           trap - EXIT
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -96,6 +123,12 @@ jobs:
           files: |
             stopco-worker-x86_64-unknown-linux-gnu.tar.gz
             stopco-worker-x86_64-unknown-linux-gnu.tar.gz.sig
+            stopco-worker-aarch64-unknown-linux-gnu.tar.gz
+            stopco-worker-aarch64-unknown-linux-gnu.tar.gz.sig
             dist/stopco-worker
             dist/stopco-worker.sig
+            dist/stopco-worker-aarch64-unknown-linux-gnu
+            dist/stopco-worker-aarch64-unknown-linux-gnu.sig
+            SHA256SUMS
+            SHA256SUMS.sig
           generate_release_notes: true

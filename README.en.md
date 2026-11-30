@@ -19,11 +19,11 @@ Five independent workers, an mTLS full mesh, majority-vote leader election and a
 | --- | --- | --- | --- |
 | Majority vote, durable terms, leader lease and preemption | WireGuard IP plus client-certificate SHA-256 fingerprint | Authorized Speedtest chats, persistent quota, bounded queue | Ed25519-signed binary and tarball, installer verification |
 | Heartbeat, gossip, commands and results on every node | Private CA and unique node certificates | Body caps, timeouts, connection and peer rate limits | Pinned Actions, `cargo audit`, `cargo deny`, protected secrets |
-| Redundant WireGuard paths and failover after leader loss | Term fencing rejects stale commands | Unprivileged systemd user without Docker socket | Reproducible Linux x86_64 release build |
+| Redundant WireGuard paths and failover after leader loss | Term fencing rejects stale commands | Unprivileged systemd user without Docker socket | Reproducible Linux x86_64 and ARM64 release builds |
 
 ## Quick start
 
-Requirements: Rust 1.88+, Linux x86_64 with glibc 2.35+ for release builds, Git, systemd, OpenSSL 3, and curl.
+Requirements: Rust 1.88+, Linux x86_64 or ARM64 with glibc 2.35+, Git, systemd, OpenSSL 3, and curl.
 
 ```bash
 git clone https://github.com/cryals/stopco-worker.git
@@ -39,6 +39,8 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
 Output: `target/x86_64-unknown-linux-gnu/release/stopco-worker`.
+
+For ARM64, install `gcc-aarch64-linux-gnu`, add the Rust target, and build with `CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --locked --target aarch64-unknown-linux-gnu`.
 
 ## Install
 
@@ -70,7 +72,7 @@ The installer creates the `stopco-worker` user, sets `0600` permissions, verifie
 enabled = true
 ```
 
-The timer runs a signed update at 05:00 Moscow time with up to 14 minutes of jitter. Ed25519 signature, version, and mTLS health are verified. With `enabled = false`, the timer exits without network access or system changes. Manual run:
+The timer runs a signed update at 05:00 Moscow time with up to 14 minutes of jitter. The updater selects the x86-64 or ARM64 asset for the host, then verifies the Ed25519 signature, version, ELF architecture, and mTLS health. With `enabled = false`, the timer exits without network access or system changes. Manual run:
 
 ```bash
 sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml

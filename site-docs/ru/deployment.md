@@ -32,7 +32,7 @@ Credentials загружаются через `LoadCredential`. Config и creden
 
 ## Требования к хосту
 
-- Linux x86-64 с glibc 2.35 или новее и systemd;
+- Linux x86-64 или ARM64 с glibc 2.35 или новее и systemd;
 - root-доступ для установки;
 - OpenSSL 3 и curl;
 - WireGuard `/32` для ноды;
@@ -44,8 +44,13 @@ Credentials загружаются через `LoadCredential`. Config и creden
 1. Скачайте binary, подпись и исходники release:
 
    ```bash
-   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker
-   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker.sig
+   case "$(uname -m)" in
+     x86_64|amd64) asset=stopco-worker ;;
+     aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;
+     *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+   esac
+   curl -fLo stopco-worker "https://github.com/cryals/stopco-worker/releases/latest/download/${asset}"
+   curl -fLo stopco-worker.sig "https://github.com/cryals/stopco-worker/releases/latest/download/${asset}.sig"
    git clone https://github.com/cryals/stopco-worker.git
    cd stopco-worker
    git checkout "$(git describe --tags --abbrev=0)"
@@ -74,7 +79,7 @@ Credentials загружаются через `LoadCredential`. Config и creden
      ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
    ```
 
-6. Installer проверит подпись, версию и ELF architecture, сохранит предыдущие binary/config/unit, установит worker, update service и timer. После restart он проверит `systemctl is-active` и mTLS `/health`. При ошибке выполнит откат.
+6. Installer определит x86-64 или ARM64 через `uname -m`, проверит подпись, версию и соответствующий ELF machine, сохранит предыдущие binary/config/unit, установит worker, update service и timer. После restart он проверит `systemctl is-active` и mTLS `/health`. При ошибке выполнит откат. Updater выберет release asset для той же архитектуры и проверит ELF header до запуска candidate.
 
 7. Проверьте timer и сервис:
 
