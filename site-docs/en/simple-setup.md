@@ -28,7 +28,7 @@ Check that the binary runs:
 Expected output:
 
 ```text
-stopco-worker 0.6.0
+stopco-worker 0.6.1
 ```
 
 ## Step 2. Download the installer and public key
