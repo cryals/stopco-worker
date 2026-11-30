@@ -5,7 +5,7 @@
 ## 1. Скачайте release
 
 ```bash
-VERSION=v0.6.1
+VERSION=v0.7.0
 case "$(uname -m)" in
   x86_64|amd64) asset=stopco-worker ;;
   aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;
