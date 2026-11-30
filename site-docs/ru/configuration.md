@@ -71,6 +71,16 @@ nightly_msk = true
 
 Ночные тесты идут последовательно в 00:00 Europe/Moscow. Forced-тест расходует общую дневную квоту только после успешного помещения команды в очередь. Если один из ночных тестов не завершился, лидер отправляет одну сводку со списком нод и ошибок.
 
+## Метрики Prometheus
+
+```toml
+[metrics]
+enabled = true
+listen_addr = "10.8.0.1:9090"
+```
+
+По умолчанию метрики выключены. Listener работает только в режимах `worker` и `coordinator`, привязывается к локальному WireGuard IP и не использует mTLS. Контракт scrape, семейства метрик и граница доверии описаны в [метриках Prometheus](metrics.md).
+
 ## Автообновление
 
 ```toml
@@ -99,6 +109,8 @@ enabled = true
 | `stale_after_secs` | `45` |
 | `speedtest_daily_limit` | `20` |
 | `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
+| `metrics.enabled` | `false` |
+| `metrics.listen_addr` | `<wg_ip>:9090`, если метрики включены |
 | `updates.enabled` | `true` |
 | Node `name` | `key` |
 | Node `flag` | `🛰️` |
@@ -118,6 +130,8 @@ enabled = true
 - IPv4 для публичных и WireGuard адресов;
 - HTTPS без логина/пароля в URL для coordinator и public API;
 - совпадение `listen_addr` с локальным WireGuard IP и ненулевой port;
+- локальный WireGuard IP, ненулевой port и отдельный port от mTLS для включённых метрик;
+- запрет метрик в legacy-режиме `agent`;
 - непустые списки authorized chats и authorized users;
 - положительные heartbeat и stale intervals, stale не меньше heartbeat;
 - положительную дневную квоту Speedtest.

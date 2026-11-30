@@ -45,6 +45,7 @@ Installation requires Linux x86_64 with glibc 2.35+, systemd, OpenSSL 3, WireGua
 | [Deployment](deployment.md) | Systemd, rollout, rollback and failover |
 | [Security](security.md) | Threat model, secrets and supply chain |
 | [Operations](operations.md) | Telegram, logs and diagnostics |
+| [Prometheus metrics](metrics.md) | WireGuard-only scrape endpoint and metric families |
 | [Performance](performance.md) | CPU, RAM, I/O, Speedtests and raw data |
 | [Internal API](api.md) | mTLS endpoints and contracts |
 | [Development and releases](contributing.md) | Local checks, documentation site and signed releases |

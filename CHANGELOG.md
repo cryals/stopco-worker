@@ -36,7 +36,10 @@
 
 ### Added
 
+- Optional Prometheus `/metrics` endpoint in `worker` and `coordinator` modes, bound only to the local WireGuard IP.
+- Bounded mesh, service, tunnel, system, election, Proxy API, and Speedtest metrics with RU/EN documentation.
 - RU/EN performance guide with an 11-minute five-node CPU/RAM/I/O sample, sequential Ookla Speedtests, raw CSV data, and charts.
+- Reproducible Linux benchmark comparing the custom metrics handler with `metrics-exporter-prometheus`.
 
 ### Fixed
 

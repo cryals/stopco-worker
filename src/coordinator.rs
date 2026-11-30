@@ -7,6 +7,7 @@ use crate::{
         Heartbeat, PeerIdentity, ProxyApiResponse, ProxyInfo, SpeedtestResult, VoteRequest,
         VoteResponse,
     },
+    prometheus,
     telegram::TelegramClient,
     tls::{self, ServerIdentity},
 };
@@ -281,6 +282,15 @@ impl Coordinator {
 
         let server_state = self.clone();
         let server = tokio::spawn(async move { server_state.serve().await });
+        let metrics_state = self.clone();
+        let metrics = tokio::spawn(async move {
+            if metrics_state.config.metrics.enabled {
+                metrics_state.serve_metrics().await
+            } else {
+                std::future::pending::<()>().await;
+                Ok(())
+            }
+        });
         let proxy_state = self.clone();
         let proxies = tokio::spawn(async move { proxy_state.proxy_loop().await });
         let monitor_state = self.clone();
@@ -297,6 +307,7 @@ impl Coordinator {
         tokio::select! {
             result = local_agent => result.context("local agent task")??,
             result = server => result.context("server task")??,
+            result = metrics => result.context("metrics task")??,
             result = proxies => result.context("proxy task")??,
             result = monitor => result.context("monitor task")??,
             result = nightly => result.context("nightly task")??,
@@ -380,6 +391,66 @@ impl Coordinator {
                     .serve_connection(TokioIo::new(tls), TowerToHyperService::new(service))
                     .await;
             });
+        }
+    }
+
+    async fn serve_metrics(self: Arc<Self>) -> Result<()> {
+        let address: SocketAddr = self
+            .config
+            .metrics
+            .listen_addr
+            .parse()
+            .context("parse metrics listen address")?;
+        prometheus::serve(address, self.clone()).await
+    }
+
+    pub(crate) async fn prometheus_snapshot(&self) -> prometheus::Snapshot {
+        let inner = self.inner.read().await;
+        let now = Instant::now();
+        let stale_after = Duration::from_secs(self.config.stale_after_secs);
+        let mut mesh_nodes_alive = 0;
+        let mut nodes = Vec::with_capacity(self.config.nodes.len());
+        for definition in &self.config.nodes {
+            let runtime = inner.nodes.get(&definition.key);
+            let local = definition.key == self.config.node_name;
+            let up = local
+                || runtime
+                    .and_then(|runtime| runtime.last_seen)
+                    .is_some_and(|seen| now.duration_since(seen) <= stale_after);
+            if up {
+                mesh_nodes_alive += 1;
+            }
+            let tunnels = definition
+                .tunnels
+                .iter()
+                .map(|tunnel| prometheus::TunnelSnapshot {
+                    name: tunnel.label.clone(),
+                    state: self.tunnel_state(definition, tunnel, &inner),
+                })
+                .collect();
+            nodes.push(prometheus::NodeSnapshot {
+                node_id: definition.key.clone(),
+                up,
+                heartbeat: runtime
+                    .and_then(|runtime| runtime.heartbeat.as_ref())
+                    .cloned(),
+                tunnels,
+            });
+        }
+        let proxy_api_up = inner.proxy_api_ok
+            && inner
+                .proxy_updated_at
+                .is_some_and(|updated| now.duration_since(updated) <= Duration::from_secs(120));
+        prometheus::Snapshot {
+            node_id: self.config.node_name.clone(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            mode: format!("{:?}", self.config.mode).to_ascii_lowercase(),
+            leader: inner.leader.clone(),
+            term: inner.term,
+            proxy_api_up,
+            mesh_nodes_alive,
+            mesh_nodes_total: self.config.nodes.len(),
+            nodes,
         }
     }
 

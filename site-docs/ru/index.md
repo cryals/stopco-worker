@@ -45,6 +45,7 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 | [Развёртывание](deployment.md) | Systemd, rollout, откат и failover |
 | [Безопасность](security.md) | Модель угроз, секреты и supply chain |
 | [Эксплуатация](operations.md) | Telegram, логи и диагностика |
+| [Метрики Prometheus](metrics.md) | Scrape endpoint только в WireGuard и семейства метрик |
 | [Производительность](performance.md) | CPU, RAM, I/O, Speedtests и сырые данные |
 | [Внутренний API](api.md) | mTLS endpoints и контракты |
 | [Разработка и релизы](contributing.md) | Локальные проверки, сайт и подписанные релизы |
