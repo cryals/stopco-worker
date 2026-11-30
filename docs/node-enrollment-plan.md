@@ -28,7 +28,7 @@
 
 ## 5. Release and verification
 
-- [ ] Run fmt, check, tests, clippy, audit, cargo-deny and strict MkDocs build.
-- [ ] Publish signed `v0.4.0`.
-- [ ] Deploy the identical binary to all five nodes and verify service/mTLS health.
-- [ ] Confirm GitHub Pages publishes the new guide.
+- [x] Run fmt, check, 35 tests, clippy, audit, cargo-deny and strict MkDocs build.
+- [x] Publish signed `v0.4.0`.
+- [x] Deploy the identical binary to all five nodes and verify service/mTLS health.
+- [x] Confirm GitHub Pages publishes the new RU/EN guide.

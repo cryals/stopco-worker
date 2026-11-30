@@ -50,7 +50,7 @@
 ## 7. Packaging and deployment
 
 - [x] Unified hardened systemd unit and `worker` installer role.
-- [x] GitHub Actions release build for Linux x86_64 (`v0.3.6`).
+- [x] GitHub Actions release build for Linux x86_64 (`v0.4.0`).
 - [x] Deploy identical signed worker bundles to all five nodes.
 - [x] Verify all services, 25/25 mTLS paths and failover DE -> PL -> SE -> PL -> DE.
 - [x] Add redundant WireGuard paths through SE and direct RU-1 <-> RU-2.
