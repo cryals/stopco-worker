@@ -75,6 +75,7 @@ nav:
       - Главная: ru/index.md
       - Архитектура: ru/architecture.md
       - Сборка и быстрый старт: ru/quick-start.md
+      - Добавление ноды: ru/adding-node.md
       - Конфигурация: ru/configuration.md
       - Развёртывание: ru/deployment.md
       - Безопасность: ru/security.md
@@ -85,6 +86,7 @@ nav:
       - Home: en/index.md
       - Architecture: en/architecture.md
       - Build and quick start: en/quick-start.md
+      - Add a node: en/adding-node.md
       - Configuration: en/configuration.md
       - Deployment: en/deployment.md
       - Security: en/security.md

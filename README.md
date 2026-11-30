@@ -62,6 +62,24 @@ sudo ./deploy/install.sh worker \
 
 Installer создаёт пользователя `stopco-worker`, выставляет права `0600`, проверяет systemd unit и перезапускает сервис. Docker не нужен.
 
+## Добавление ноды
+
+Подготовьте локальный каталог с одним конфигом на каждую существующую ноду и выполните:
+
+```bash
+./stopco-worker node add \
+  --pki-dir ./pki \
+  --configs-dir ./mesh-configs \
+  --key RU-3 --name SPB-3 \
+  --public-ip 203.0.113.16 --wg-ip 10.8.0.8 \
+  --priority 60 \
+  --tunnel 'XHTTP=SPB3-XHTTP' \
+  --telegram-token-file ./telegram-token \
+  --output-dir ./join-RU-3
+```
+
+Команда выпустит сертификаты, fingerprint и join bundle, а также обновит все локальные конфиги. После правки tunnels/services выполните `node sync`. Полный порядок с WireGuard, установкой, проверкой и откатом: [добавление ноды](https://cryals.github.io/stopco-worker/ru/adding-node/).
+
 ## Telegram
 
 | Команда | Описание |
@@ -92,6 +110,7 @@ Installer создаёт пользователя `stopco-worker`, выстав�
 | --- | --- |
 | Архитектура и выбор лидера | [Architecture](https://cryals.github.io/stopco-worker/ru/architecture/) |
 | Сборка и первый запуск | [Quick start](https://cryals.github.io/stopco-worker/ru/quick-start/) |
+| Добавление новой ноды | [Add a node](https://cryals.github.io/stopco-worker/ru/adding-node/) |
 | Конфигурация и PKI | [Configuration](https://cryals.github.io/stopco-worker/ru/configuration/) |
 | Systemd, rollout и откат | [Deployment](https://cryals.github.io/stopco-worker/ru/deployment/) |
 | Модель угроз и supply chain | [Security](https://cryals.github.io/stopco-worker/ru/security/) |

@@ -2,6 +2,24 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- `stopco-worker node add` issues node certificates, computes the client fingerprint, creates a join bundle and updates every local per-node config.
+- `stopco-worker node sync` propagates edited node definitions while preserving local settings.
+- Explicit `run` subcommand, `--help` and `--version`; legacy positional config invocation remains supported.
+- Detailed RU and EN node-enrollment guides in MkDocs.
+- Real-process CLI tests for enrollment, config sync, permissions and error handling.
+
+### Security
+
+- Enrollment refuses duplicate keys, WireGuard IPs, public IPs, priorities and existing output paths.
+- Config writes are staged, synced and atomically replaced with rollback on failure.
+- Enrollment is serialized with exclusive config/PKI locks and rejects incomplete per-node config sets.
+- Private temporary files and join directories are created with restrictive permissions before secret bytes are written.
+- The CA private key is never copied into a join bundle.
+
 ## [0.3.6] - 2026-11-30
 
 ### Fixed
@@ -99,4 +117,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.4.0...HEAD

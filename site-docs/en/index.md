@@ -16,6 +16,7 @@ Stopco Worker monitors nodes, tunnels and proxies in a distributed network. Ever
 - Nightly Ookla Speedtests at 00:00 Europe/Moscow.
 - Unprivileged systemd service without Docker socket access.
 - Ed25519-signed releases and installer signature verification.
+- One-command node enrollment with certificates, fingerprint and a join bundle.
 
 ## Quick start
 

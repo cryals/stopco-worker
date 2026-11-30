@@ -4,6 +4,7 @@
 __pycache__/
 *.log
 *.tmp
+.enroll.lock
 .env
 config.toml
 credentials/

@@ -1,8 +1,11 @@
 use anyhow::{Context, Result};
-use serde::Deserialize;
-use std::{fs, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Agent,
@@ -10,7 +13,7 @@ pub enum Mode {
     Worker,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub mode: Mode,
     pub node_name: String,
@@ -28,7 +31,7 @@ pub struct Config {
     pub speedtest: SpeedtestConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeDefinition {
     pub name: String,
     pub key: String,
@@ -42,25 +45,25 @@ pub struct NodeDefinition {
     pub services: NodeServices,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TunnelDefinition {
     pub label: String,
     pub proxy_contains: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeServices {
     pub remnanode: ServiceSpec,
     pub front_proxy: ServiceSpec,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServiceSpec {
     pub kind: ServiceKind,
     pub target: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceKind {
     Process,
@@ -68,16 +71,18 @@ pub enum ServiceKind {
     Tcp,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeedtestConfig {
     pub binary: PathBuf,
     pub nightly_msk: bool,
 }
 
 impl Config {
-    pub fn load(path: &str) -> Result<Self> {
-        let text = fs::read_to_string(path).with_context(|| format!("read config {path}"))?;
-        let config: Self = toml::from_str(&text).with_context(|| format!("parse config {path}"))?;
+    pub fn load(path: &Path) -> Result<Self> {
+        let text =
+            fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
+        let config: Self =
+            toml::from_str(&text).with_context(|| format!("parse config {}", path.display()))?;
         config.validate()?;
         Ok(config)
     }
@@ -88,13 +93,28 @@ impl Config {
         }
         let mut keys = std::collections::HashSet::new();
         let mut certificates = std::collections::HashSet::new();
+        let mut wireguard_ips = std::collections::HashSet::new();
+        let mut public_ips = std::collections::HashSet::new();
+        let mut priorities = std::collections::HashSet::new();
         for node in &self.nodes {
             if !keys.insert(node.key.clone()) {
                 anyhow::bail!("duplicate node key {}", node.key);
             }
             node.wg_ip
-                .parse::<std::net::IpAddr>()
-                .with_context(|| format!("invalid wg_ip for {}", node.key))?;
+                .parse::<std::net::Ipv4Addr>()
+                .with_context(|| format!("wg_ip must be IPv4 for {}", node.key))?;
+            node.ip
+                .parse::<std::net::Ipv4Addr>()
+                .with_context(|| format!("public ip must be IPv4 for {}", node.key))?;
+            if !wireguard_ips.insert(node.wg_ip.clone()) {
+                anyhow::bail!("duplicate WireGuard IP for {}", node.key);
+            }
+            if !public_ips.insert(node.ip.clone()) {
+                anyhow::bail!("duplicate public IP for {}", node.key);
+            }
+            if !priorities.insert(node.priority) {
+                anyhow::bail!("duplicate node priority for {}", node.key);
+            }
             if node.client_cert_sha256.len() != 64
                 || !node
                     .client_cert_sha256
@@ -194,6 +214,28 @@ mod tests {
         );
         let config: Config = toml::from_str(&text).expect("parse config");
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_ipv6_node_addresses() {
+        let text = include_str!("../deploy/config.example.toml")
+            .replace("wg_ip = \"10.8.0.5\"", "wg_ip = \"fd00::5\"");
+        let config: Config = toml::from_str(&text).expect("parse config");
+        let error = config.validate().expect_err("IPv6 must fail");
+        assert!(error.to_string().contains("IPv4"));
+    }
+
+    #[test]
+    fn rejects_duplicate_network_and_priority_values() {
+        let base = include_str!("../deploy/config.example.toml");
+        for (from, to) in [
+            ("wg_ip = \"10.8.0.5\"", "wg_ip = \"10.8.0.6\""),
+            ("ip = \"203.0.113.12\"", "ip = \"203.0.113.11\""),
+            ("priority = 50", "priority = 40"),
+        ] {
+            let config: Config = toml::from_str(&base.replace(from, to)).expect("parse config");
+            assert!(config.validate().is_err(), "replacement {from} -> {to}");
+        }
     }
 
     #[test]

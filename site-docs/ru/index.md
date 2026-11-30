@@ -16,6 +16,7 @@ Stopco Worker проверяет ноды, туннели и прокси в р�
 - Ночные Ookla Speedtests в 00:00 Europe/Moscow.
 - Unprivileged systemd-сервис без Docker socket.
 - Подписанные Ed25519 релизы и проверка подписи installer.
+- Добавление ноды одной CLI-командой с сертификатами, fingerprint и join bundle.
 
 ## Быстрый старт
 

@@ -115,3 +115,5 @@ curl --cacert credentials/ca.pem \
 ```
 
 Expected response: `ok`. A request without a client certificate must fail with a TLS error.
+
+Once the mesh is running, add another node with `stopco-worker node add`. The full procedure is in [Add a node](adding-node.md).

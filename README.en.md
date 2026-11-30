@@ -62,6 +62,24 @@ sudo ./deploy/install.sh worker \
 
 The installer creates the `stopco-worker` user, sets `0600` permissions, validates the systemd unit and restarts the service. Docker is not required.
 
+## Add a node
+
+Prepare a local directory with one config for every existing node, then run:
+
+```bash
+./stopco-worker node add \
+  --pki-dir ./pki \
+  --configs-dir ./mesh-configs \
+  --key RU-3 --name SPB-3 \
+  --public-ip 203.0.113.16 --wg-ip 10.8.0.8 \
+  --priority 60 \
+  --tunnel 'XHTTP=SPB3-XHTTP' \
+  --telegram-token-file ./telegram-token \
+  --output-dir ./join-RU-3
+```
+
+The command issues certificates, creates the fingerprint and join bundle, and updates every local config. Run `node sync` after editing tunnels or services. The full WireGuard, installation, verification and rollback procedure is in [Add a node](https://cryals.github.io/stopco-worker/en/adding-node/).
+
 ## Telegram
 
 | Command | Description |
@@ -92,6 +110,7 @@ The private CA key, production configuration, tokens and operational bundles are
 | --- | --- |
 | Architecture and leader election | [Architecture](https://cryals.github.io/stopco-worker/en/architecture/) |
 | Build and first run | [Quick start](https://cryals.github.io/stopco-worker/en/quick-start/) |
+| Add a node | [Add a node](https://cryals.github.io/stopco-worker/en/adding-node/) |
 | Configuration and PKI | [Configuration](https://cryals.github.io/stopco-worker/en/configuration/) |
 | Systemd, rollout and rollback | [Deployment](https://cryals.github.io/stopco-worker/en/deployment/) |
 | Threat model and supply chain | [Security](https://cryals.github.io/stopco-worker/en/security/) |
