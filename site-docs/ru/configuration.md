@@ -2,23 +2,31 @@
 
 Конфиг загружается из TOML. Значения из `deploy/config.example.toml` используют documentation IP range `203.0.113.0/24` и тестовый Telegram chat ID. Перед установкой замените их своими.
 
+Если вы настраиваете Worker впервые, начните с [простой настройки](simple-setup.md). Там есть готовый минимальный файл и пояснения к каждому полю.
+
+Проверить файл до установки:
+
+```bash
+./stopco-worker check --config config.toml
+```
+
 ## Основные поля
 
 | Поле | Тип | Описание |
 | --- | --- | --- |
-| `mode` | `agent`, `coordinator`, `worker` | Для mesh используйте `worker` |
-| `node_name` | string | Ключ локальной ноды из `nodes` |
-| `node_ip` | string | Публичный адрес для `/status` |
-| `coordinator_url` | string | Совместимость с legacy coordinator mode |
-| `listen_addr` | `IP:port` | Должен использовать локальный WireGuard IP |
+| `mode` | `agent`, `coordinator`, `worker` | По умолчанию `worker`; можно не указывать |
+| `node_name` | string | Обязательный ключ локальной ноды из `nodes` |
+| `node_ip` | string | По умолчанию `ip` локальной ноды |
+| `coordinator_url` | string | По умолчанию `https://<локальный wg_ip>:8787` |
+| `listen_addr` | `IP:port` | По умолчанию `<локальный wg_ip>:8787` |
 | `public_api_url` | HTTPS URL | Xray Checker API |
 | `alert_chat_id` | integer | Чат для transition alerts |
 | `authorized_chat_ids` | integer array | Разрешённые чаты для `/status` и `/speedtest` |
 | `authorized_user_ids` | integer array | Пользователи с правом `/status` и `/speedtest`; в группе проверяется отдельно |
-| `speedtest_daily_limit` | integer | Глобальная квота на московский день |
-| `state_dir` | path | Каталог election state и последнего Speedtest |
-| `heartbeat_interval_secs` | integer | Интервал heartbeat, минимум 5 секунд |
-| `stale_after_secs` | integer | Порог stale heartbeat |
+| `speedtest_daily_limit` | integer | По умолчанию 20; глобальная квота на московский день |
+| `state_dir` | path | По умолчанию `/var/lib/stopco-worker` |
+| `heartbeat_interval_secs` | integer | По умолчанию 15 секунд |
+| `stale_after_secs` | integer | По умолчанию 45 секунд; не может быть меньше heartbeat |
 
 ## Nodes
 
@@ -40,6 +48,8 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 ```
 
 `client_cert_sha256` обязан быть уникальным для каждой ноды. Значение из примера служит placeholder, а не рабочим сертификатом.
+
+Поля `name`, `flag`, `front_proxy_label`, `tunnels` и `services` можно не указывать. Имя станет равным `key`, флаг будет `🛰️`, label `NGINX`, tunnels пустыми, а services проверят процесс `rw-core` и TCP `127.0.0.1:443`.
 
 ## Service checks
 
@@ -76,16 +86,40 @@ enabled = true
 
 Лидер отправляет одну сводку на ноду при начале инцидента, одну при восстановлении и напоминание раз в 30 минут, пока проблема активна. Короткие переходы throttled на 5 минут, но постоянный outage не теряется: напоминание всё равно придёт. Недоступность Proxy API считается отдельным инцидентом. Telegram transport ограничен одним сообщением в секунду и 20 сообщениями в минуту на чат; `retry_after` учитывается.
 
+## Defaults
+
+| Поле | Значение |
+| --- | --- |
+| `mode` | `worker` |
+| `node_ip` | `ip` локальной ноды |
+| `coordinator_url` | `https://<wg_ip>:8787` |
+| `listen_addr` | `<wg_ip>:8787` |
+| `state_dir` | `/var/lib/stopco-worker` |
+| `heartbeat_interval_secs` | `15` |
+| `stale_after_secs` | `45` |
+| `speedtest_daily_limit` | `20` |
+| `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
+| `updates.enabled` | `true` |
+| Node `name` | `key` |
+| Node `flag` | `🛰️` |
+| Node `front_proxy_label` | `NGINX` |
+| Node `tunnels` | `[]` |
+| Node `services` | `rw-core` process + TCP `127.0.0.1:443` |
+
+Минимальный пример: `deploy/config.minimal.toml`. Полный пример с комментариями: `deploy/config.example.toml`.
+
 ## Валидация
 
-При старте Worker проверяет:
+При загрузке конфига Worker проверяет:
 
-- уникальность node keys и certificate fingerprints;
+- безопасный формат node keys и отсутствие path-like значений;
+- уникальность node keys, IP, priorities и certificate fingerprints;
 - наличие локальной ноды;
-- HTTPS для coordinator и public API;
-- совпадение `listen_addr` с локальным WireGuard IP;
+- IPv4 для публичных и WireGuard адресов;
+- HTTPS без логина/пароля в URL для coordinator и public API;
+- совпадение `listen_addr` с локальным WireGuard IP и ненулевой port;
 - непустые списки authorized chats и authorized users;
-- положительные heartbeat и stale intervals;
+- положительные heartbeat и stale intervals, stale не меньше heartbeat;
 - положительную дневную квоту Speedtest.
 
 Ошибка конфигурации останавливает процесс до открытия mTLS listener.

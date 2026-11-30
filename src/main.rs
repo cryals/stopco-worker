@@ -50,6 +50,15 @@ enum Command {
         #[arg(long, value_name = "CONFIG")]
         config: PathBuf,
     },
+    /// Validate a config without starting the worker
+    Check {
+        /// Path to the TOML config
+        #[arg(long, value_name = "CONFIG")]
+        config: PathBuf,
+        /// Print only the effective listen address for installers
+        #[arg(long)]
+        print_listen_addr: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -116,7 +125,7 @@ fn main() -> ExitCode {
     let cli_mode = first.is_some_and(|value| {
         matches!(
             value.to_str(),
-            Some("run" | "node" | "update" | "--help" | "-h" | "--version" | "-V")
+            Some("run" | "node" | "update" | "check" | "--help" | "-h" | "--version" | "-V")
         ) || value.to_string_lossy().starts_with('-')
     });
 
@@ -128,6 +137,10 @@ fn main() -> ExitCode {
                 NodeCommand::Sync(args) => sync_nodes(args),
             },
             Some(Command::Update { config }) => run_update(config),
+            Some(Command::Check {
+                config,
+                print_listen_addr,
+            }) => run_check(config, print_listen_addr),
             None => run_worker(default_config_path()),
         }
     } else {
@@ -161,6 +174,32 @@ fn run_update(config: PathBuf) -> Result<()> {
         .build()
         .context("build updater runtime")?;
     runtime.block_on(update::run(&config))
+}
+
+fn run_check(config_path: PathBuf, print_listen_addr: bool) -> Result<()> {
+    let config = Config::load(&config_path)?;
+    if print_listen_addr {
+        println!("{}", config.listen_addr);
+        return Ok(());
+    }
+    println!("Configuration OK");
+    println!("Node: {} ({})", config.node_name, config.node_ip);
+    println!("Listen address: {}", config.listen_addr);
+    println!("Mesh nodes: {}", config.nodes.len());
+    println!(
+        "Automatic updates: {}",
+        if config.updates.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    );
+    println!(
+        "Telegram access: {} chat(s), {} user(s)",
+        config.authorized_chat_ids.len(),
+        config.authorized_user_ids.len()
+    );
+    Ok(())
 }
 
 fn add_node(args: AddNodeArgs) -> Result<()> {

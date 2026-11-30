@@ -123,11 +123,55 @@ fn help_and_version_are_available() {
     assert_success(&help);
     assert!(String::from_utf8_lossy(&help.stdout).contains("node"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("update"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("check"));
     assert!(String::from_utf8_lossy(&help.stderr).is_empty());
 
     let version = run(command_with_openssl().arg("--version"));
     assert_success(&version);
     assert!(String::from_utf8_lossy(&version.stdout).contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn check_accepts_minimal_config_and_prints_derived_listener() {
+    let temp = TempDir::new("check-minimal");
+    let config = temp.path().join("config.toml");
+    fs::write(&config, include_str!("../deploy/config.minimal.toml")).expect("write config");
+    let output = run(command_with_openssl()
+        .args(["check", "--config"])
+        .arg(&config));
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Configuration OK"));
+    assert!(text.contains("Node: HOME-1"));
+    assert!(text.contains("Mesh nodes: 1"));
+
+    let listen = run(command_with_openssl()
+        .args(["check", "--config"])
+        .arg(&config)
+        .arg("--print-listen-addr"));
+    assert_success(&listen);
+    assert_eq!(
+        String::from_utf8_lossy(&listen.stdout).trim(),
+        "10.8.0.1:8787"
+    );
+}
+
+#[test]
+fn check_reports_an_actionable_config_problem() {
+    let temp = TempDir::new("check-invalid");
+    let config = temp.path().join("config.toml");
+    let text = include_str!("../deploy/config.minimal.toml").replace(
+        "authorized_user_ids = [123456789]",
+        "authorized_user_ids = []",
+    );
+    fs::write(&config, text).expect("write config");
+    let output = run(command_with_openssl()
+        .args(["check", "--config"])
+        .arg(&config));
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("authorized_user_ids is empty"));
+    assert!(error.contains("/status and /speedtest"));
 }
 
 #[test]

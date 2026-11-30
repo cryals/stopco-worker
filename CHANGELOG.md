@@ -2,6 +2,20 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.6.0] - 2026-11-30
+
+### Added
+
+- Safe config defaults for local network values, intervals, Speedtests, updates, node labels, tunnels, and service checks.
+- Minimal single-node config at `deploy/config.minimal.toml` and a fully commented `deploy/config.example.toml`.
+- `stopco-worker check --config` with actionable validation and `--print-listen-addr` for installers.
+- Plain-language RU/EN simple-setup guides and release-first quick starts.
+
+### Changed
+
+- Installer validates the candidate config before changing the system and uses the effective derived listen address for health checks.
+- Config validation rejects unsafe node keys, URL credentials, zero ports, invalid Telegram IDs, and stale thresholds below the heartbeat interval.
+
 ## [Unreleased]
 
 ### Added
@@ -185,4 +199,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.6.0...HEAD

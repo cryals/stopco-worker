@@ -2,23 +2,31 @@
 
 Configuration is loaded from TOML. Use `deploy/config.example.toml` as a starting point. The examples here use the documentation IP range `203.0.113.0/24`, the WireGuard example range `10.200.0.0/24`, and test Telegram chat IDs. Replace these values before installation.
 
+If this is your first setup, start with [Simple setup](simple-setup.md). It contains a ready minimal file and an explanation of every field.
+
+Validate before installation:
+
+```bash
+./stopco-worker check --config config.toml
+```
+
 ## Core fields
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `mode` | `agent`, `coordinator`, `worker` | Use `worker` for the mesh |
-| `node_name` | string | Local node key from `nodes` |
-| `node_ip` | string | Public address shown in `/status` |
-| `coordinator_url` | string | Compatibility with legacy coordinator mode |
-| `listen_addr` | `IP:port` | Must use the local WireGuard IP |
+| `mode` | `agent`, `coordinator`, `worker` | Defaults to `worker`; may be omitted |
+| `node_name` | string | Required local node key from `nodes` |
+| `node_ip` | string | Defaults to the local node's `ip` |
+| `coordinator_url` | string | Defaults to `https://<local wg_ip>:8787` |
+| `listen_addr` | `IP:port` | Defaults to `<local wg_ip>:8787` |
 | `public_api_url` | HTTPS URL | Xray Checker API |
 | `alert_chat_id` | integer | Chat for transition alerts |
 | `authorized_chat_ids` | integer array | Chats allowed to use `/status` and `/speedtest` |
 | `authorized_user_ids` | integer array | Users allowed to use `/status` and `/speedtest`; checked separately in groups |
-| `speedtest_daily_limit` | integer | Global quota for the Moscow calendar day |
-| `state_dir` | path | Directory for election state and the latest Speedtest |
-| `heartbeat_interval_secs` | integer | Heartbeat interval; minimum 5 seconds |
-| `stale_after_secs` | integer | Stale heartbeat threshold |
+| `speedtest_daily_limit` | integer | Defaults to 20; global quota for the Moscow calendar day |
+| `state_dir` | path | Defaults to `/var/lib/stopco-worker` |
+| `heartbeat_interval_secs` | integer | Defaults to 15 seconds |
+| `stale_after_secs` | integer | Defaults to 45 seconds; cannot be lower than heartbeat |
 
 ## Nodes
 
@@ -40,6 +48,8 @@ services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy =
 ```
 
 `client_cert_sha256` must be unique for every node. The example value is a placeholder, not a working certificate.
+
+`name`, `flag`, `front_proxy_label`, `tunnels`, and `services` may be omitted. Name defaults to `key`, flag to `🛰️`, label to `NGINX`, tunnels to an empty list, and services to a `rw-core` process check plus TCP `127.0.0.1:443`.
 
 ## Service checks
 
@@ -76,16 +86,40 @@ When `enabled = false`, the timer exits without network access or system changes
 
 The leader sends one per-node incident summary, one recovery summary, and one reminder every 30 minutes while an incident remains active. Short transitions are throttled for five minutes, but a persistent outage is not lost: a reminder is still sent. Proxy API unavailability is a separate incident. Telegram transport is limited to one message per second and 20 messages per minute per chat, and `retry_after` is respected.
 
+## Defaults
+
+| Field | Value |
+| --- | --- |
+| `mode` | `worker` |
+| `node_ip` | Local node's `ip` |
+| `coordinator_url` | `https://<wg_ip>:8787` |
+| `listen_addr` | `<wg_ip>:8787` |
+| `state_dir` | `/var/lib/stopco-worker` |
+| `heartbeat_interval_secs` | `15` |
+| `stale_after_secs` | `45` |
+| `speedtest_daily_limit` | `20` |
+| `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
+| `updates.enabled` | `true` |
+| Node `name` | `key` |
+| Node `flag` | `🛰️` |
+| Node `front_proxy_label` | `NGINX` |
+| Node `tunnels` | `[]` |
+| Node `services` | `rw-core` process + TCP `127.0.0.1:443` |
+
+Minimal example: `deploy/config.minimal.toml`. Commented full example: `deploy/config.example.toml`.
+
 ## Validation
 
-At startup, Worker checks:
+When loading the config, Worker checks:
 
-- that node keys and certificate fingerprints are unique;
+- that node keys use a safe format and contain no path-like values;
+- that node keys, IPs, priorities, and certificate fingerprints are unique;
 - that the local node exists;
-- that coordinator and public API URLs use HTTPS;
-- that `listen_addr` matches the local WireGuard IP;
+- that public and WireGuard addresses are IPv4;
+- that coordinator and public API URLs use HTTPS without embedded credentials;
+- that `listen_addr` matches the local WireGuard IP and uses a non-zero port;
 - that authorized chat and user lists are not empty;
-- that heartbeat and stale intervals are positive;
+- that heartbeat and stale intervals are positive and stale is not lower than heartbeat;
 - that the daily Speedtest quota is positive.
 
 A configuration error stops the process before the mTLS listener opens.

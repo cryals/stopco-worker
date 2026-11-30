@@ -1,35 +1,45 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Agent,
     Coordinator,
+    #[default]
     Worker,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub mode: Mode,
     pub node_name: String,
+    #[serde(default)]
     pub node_ip: String,
+    #[serde(default)]
     pub coordinator_url: String,
+    #[serde(default)]
     pub listen_addr: String,
     pub public_api_url: String,
     pub alert_chat_id: i64,
     pub authorized_chat_ids: Vec<i64>,
     #[serde(default)]
     pub authorized_user_ids: Vec<i64>,
+    #[serde(default = "default_speedtest_daily_limit")]
     pub speedtest_daily_limit: u32,
+    #[serde(default = "default_state_dir")]
     pub state_dir: PathBuf,
+    #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
+    #[serde(default = "default_stale_after")]
     pub stale_after_secs: u64,
     pub nodes: Vec<NodeDefinition>,
+    #[serde(default)]
     pub speedtest: SpeedtestConfig,
     #[serde(default)]
     pub updates: UpdatesConfig,
@@ -37,15 +47,20 @@ pub struct Config {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeDefinition {
+    #[serde(default)]
     pub name: String,
     pub key: String,
     pub ip: String,
     pub wg_ip: String,
     pub client_cert_sha256: String,
     pub priority: u8,
+    #[serde(default = "default_flag")]
     pub flag: String,
+    #[serde(default = "default_front_proxy_label")]
     pub front_proxy_label: String,
+    #[serde(default)]
     pub tunnels: Vec<TunnelDefinition>,
+    #[serde(default)]
     pub services: NodeServices,
 }
 
@@ -59,6 +74,21 @@ pub struct TunnelDefinition {
 pub struct NodeServices {
     pub remnanode: ServiceSpec,
     pub front_proxy: ServiceSpec,
+}
+
+impl Default for NodeServices {
+    fn default() -> Self {
+        Self {
+            remnanode: ServiceSpec {
+                kind: ServiceKind::Process,
+                target: "rw-core".to_string(),
+            },
+            front_proxy: ServiceSpec {
+                kind: ServiceKind::Tcp,
+                target: "127.0.0.1:443".to_string(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,8 +107,19 @@ pub enum ServiceKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeedtestConfig {
+    #[serde(default = "default_speedtest_binary")]
     pub binary: PathBuf,
+    #[serde(default = "default_speedtest_nightly")]
     pub nightly_msk: bool,
+}
+
+impl Default for SpeedtestConfig {
+    fn default() -> Self {
+        Self {
+            binary: default_speedtest_binary(),
+            nightly_msk: default_speedtest_nightly(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,23 +134,102 @@ impl Default for UpdatesConfig {
     }
 }
 
+fn default_speedtest_daily_limit() -> u32 {
+    20
+}
+
+fn default_state_dir() -> PathBuf {
+    PathBuf::from("/var/lib/stopco-worker")
+}
+
+fn default_heartbeat_interval() -> u64 {
+    15
+}
+
+fn default_stale_after() -> u64 {
+    45
+}
+
+fn default_flag() -> String {
+    "🛰️".to_string()
+}
+
+fn default_front_proxy_label() -> String {
+    "NGINX".to_string()
+}
+
+fn default_speedtest_binary() -> PathBuf {
+    PathBuf::from("/usr/local/bin/speedtest")
+}
+
+fn default_speedtest_nightly() -> bool {
+    true
+}
+
 fn default_updates_enabled() -> bool {
     true
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Self> {
-        let text =
-            fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
-        let config: Self =
-            toml::from_str(&text).with_context(|| format!("parse config {}", path.display()))?;
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut config: Self = toml::from_str(text).context("parse TOML config")?;
+        config.apply_defaults()?;
         config.validate()?;
         Ok(config)
     }
 
-    pub fn validate(&self) -> Result<()> {
+    pub fn load(path: &Path) -> Result<Self> {
+        let text =
+            fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
+        Self::parse(&text).with_context(|| format!("load config {}", path.display()))
+    }
+
+    fn apply_defaults(&mut self) -> Result<()> {
+        if self.node_name.trim().is_empty() {
+            bail!("node_name is required. Set it to one of the keys in [[nodes]].");
+        }
+        let local = self
+            .nodes
+            .iter()
+            .find(|node| node.key == self.node_name)
+            .with_context(|| {
+                format!(
+                    "node_name '{}' is not present in [[nodes]]. Available keys: {}.",
+                    self.node_name,
+                    self.nodes
+                        .iter()
+                        .map(|node| node.key.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+        if self.node_ip.trim().is_empty() {
+            self.node_ip = local.ip.clone();
+        }
+        if self.coordinator_url.trim().is_empty() {
+            self.coordinator_url = format!("https://{}:8787", local.wg_ip);
+        }
+        if self.listen_addr.trim().is_empty() {
+            self.listen_addr = format!("{}:8787", local.wg_ip);
+        }
+        for node in &mut self.nodes {
+            if node.name.trim().is_empty() {
+                node.name = node.key.clone();
+            }
+            if node.flag.trim().is_empty() {
+                node.flag = default_flag();
+            }
+            if node.front_proxy_label.trim().is_empty() {
+                node.front_proxy_label = default_front_proxy_label();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validation_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
         if self.nodes.is_empty() {
-            anyhow::bail!("at least one node definition is required");
+            errors.push("At least one [[nodes]] block is required.".to_string());
         }
         let mut keys = std::collections::HashSet::new();
         let mut certificates = std::collections::HashSet::new();
@@ -117,23 +237,47 @@ impl Config {
         let mut public_ips = std::collections::HashSet::new();
         let mut priorities = std::collections::HashSet::new();
         for node in &self.nodes {
-            if !keys.insert(node.key.clone()) {
-                anyhow::bail!("duplicate node key {}", node.key);
+            if !valid_node_key(&node.key) {
+                errors.push(format!(
+                    "Node key '{}' must be 2-32 ASCII letters, digits, '-' or '_', and cannot start with '-'.",
+                    node.key
+                ));
             }
-            node.wg_ip
-                .parse::<std::net::Ipv4Addr>()
-                .with_context(|| format!("wg_ip must be IPv4 for {}", node.key))?;
-            node.ip
-                .parse::<std::net::Ipv4Addr>()
-                .with_context(|| format!("public ip must be IPv4 for {}", node.key))?;
+            if !keys.insert(node.key.clone()) {
+                errors.push(format!(
+                    "Node key '{}' is duplicated. Every node needs a unique key.",
+                    node.key
+                ));
+            }
+            if let Err(error) = node.wg_ip.parse::<std::net::Ipv4Addr>() {
+                errors.push(format!(
+                    "wg_ip for {} must be an IPv4 address such as 10.8.0.1. {error}",
+                    node.key
+                ));
+            }
+            if let Err(error) = node.ip.parse::<std::net::Ipv4Addr>() {
+                errors.push(format!(
+                    "ip for {} must be a public IPv4 address such as 203.0.113.10. {error}",
+                    node.key
+                ));
+            }
             if !wireguard_ips.insert(node.wg_ip.clone()) {
-                anyhow::bail!("duplicate WireGuard IP for {}", node.key);
+                errors.push(format!(
+                    "WireGuard IP {} is used by more than one node.",
+                    node.wg_ip
+                ));
             }
             if !public_ips.insert(node.ip.clone()) {
-                anyhow::bail!("duplicate public IP for {}", node.key);
+                errors.push(format!(
+                    "Public IP {} is used by more than one node.",
+                    node.ip
+                ));
             }
             if !priorities.insert(node.priority) {
-                anyhow::bail!("duplicate node priority for {}", node.key);
+                errors.push(format!(
+                    "Priority {} is used by more than one node. Use a unique priority for election order.",
+                    node.priority
+                ));
             }
             if node.client_cert_sha256.len() != 64
                 || !node
@@ -141,42 +285,149 @@ impl Config {
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit())
             {
-                anyhow::bail!("invalid client_cert_sha256 for {}", node.key);
+                errors.push(format!(
+                    "client_cert_sha256 for {} must contain exactly 64 hexadecimal characters. Calculate it with: openssl x509 -in client-cert.pem -outform DER | sha256sum",
+                    node.key
+                ));
             }
             if !certificates.insert(node.client_cert_sha256.to_ascii_lowercase()) {
-                anyhow::bail!("duplicate client certificate for {}", node.key);
+                errors.push(format!(
+                    "Client certificate for {} is duplicated.",
+                    node.key
+                ));
+            }
+            if node.name.trim().is_empty() || node.name.trim().len() > 64 {
+                errors.push(format!(
+                    "Node name for {} must contain 1-64 characters.",
+                    node.key
+                ));
+            }
+            if node.flag.trim().is_empty() || node.flag.len() > 16 {
+                errors.push(format!("Flag for {} must contain 1-16 bytes.", node.key));
+            }
+            if node.front_proxy_label.trim().is_empty() || node.front_proxy_label.trim().len() > 32
+            {
+                errors.push(format!(
+                    "front_proxy_label for {} must contain 1-32 characters.",
+                    node.key
+                ));
+            }
+            let mut tunnel_labels = std::collections::HashSet::new();
+            for tunnel in &node.tunnels {
+                if tunnel.label.trim().is_empty()
+                    || tunnel.label.trim().len() > 32
+                    || tunnel.proxy_contains.trim().is_empty()
+                    || tunnel.proxy_contains.trim().len() > 128
+                    || !tunnel_labels.insert(tunnel.label.trim().to_string())
+                {
+                    errors.push(format!(
+                        "Tunnel '{}' for {} needs a unique 1-32 character label and a 1-128 character proxy_contains value.",
+                        tunnel.label, node.key
+                    ));
+                }
+            }
+            for (label, service) in [
+                ("remnanode", &node.services.remnanode),
+                ("front_proxy", &node.services.front_proxy),
+            ] {
+                if service.target.trim().is_empty() {
+                    errors.push(format!(
+                        "services.{label}.target for {} cannot be empty.",
+                        node.key
+                    ));
+                }
             }
         }
         if self.authorized_chat_ids.is_empty() {
-            anyhow::bail!("at least one authorized chat is required");
+            errors.push("authorized_chat_ids is empty. Add the Telegram chat ID that may use /status and /speedtest.".to_string());
         }
         if self.authorized_user_ids.is_empty() {
-            anyhow::bail!("at least one authorized user is required");
+            errors.push("authorized_user_ids is empty. Add the Telegram user ID that may use /status and /speedtest.".to_string());
+        }
+        if self.authorized_chat_ids.contains(&0) {
+            errors.push(
+                "authorized_chat_ids cannot contain 0. Use a real Telegram chat ID.".to_string(),
+            );
+        }
+        if self.authorized_user_ids.iter().any(|id| *id <= 0) {
+            errors.push("authorized_user_ids must contain positive Telegram user IDs.".to_string());
+        }
+        if self.alert_chat_id == 0 {
+            errors.push(
+                "alert_chat_id cannot be 0. Set the chat where alerts should be sent.".to_string(),
+            );
         }
         if self.speedtest_daily_limit == 0 {
-            anyhow::bail!("speedtest_daily_limit must be positive");
+            errors.push("speedtest_daily_limit must be greater than 0.".to_string());
+        }
+        if self.state_dir.as_os_str().is_empty() {
+            errors.push("state_dir cannot be empty.".to_string());
         }
         if !keys.contains(&self.node_name) {
-            anyhow::bail!("node_name {} is not present in nodes", self.node_name);
+            errors.push(format!(
+                "node_name '{}' is not present in [[nodes]]. Available keys: {}.",
+                self.node_name,
+                self.nodes
+                    .iter()
+                    .map(|node| node.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
-        if !self.coordinator_url.starts_with("https://") {
-            anyhow::bail!("coordinator_url must use https");
+        if let Err(error) = self.node_ip.parse::<std::net::Ipv4Addr>() {
+            errors.push(format!("node_ip must be an IPv4 address. {error}"));
         }
-        if !self.public_api_url.starts_with("https://") {
-            anyhow::bail!("public_api_url must use https");
+        if !valid_https_url(&self.coordinator_url) {
+            errors.push(
+                "coordinator_url must be a valid HTTPS URL without embedded credentials."
+                    .to_string(),
+            );
+        }
+        if !valid_https_url(&self.public_api_url) {
+            errors.push(
+                "public_api_url must be a valid HTTPS URL without embedded credentials."
+                    .to_string(),
+            );
         }
         if matches!(self.mode, Mode::Coordinator | Mode::Worker) {
-            let listen_addr = self
-                .listen_addr
-                .parse::<std::net::SocketAddr>()
-                .with_context(|| "invalid listen_addr")?;
-            let local = self.local_node();
-            if listen_addr.ip().to_string() != local.wg_ip {
-                anyhow::bail!("listen_addr must use the local WireGuard address");
+            match self.listen_addr.parse::<std::net::SocketAddr>() {
+                Ok(address) => {
+                    if address.port() == 0 {
+                        errors.push(
+                            "listen_addr cannot use port 0. Use a real port such as 8787."
+                                .to_string(),
+                        );
+                    }
+                    if let Some(local) = self.nodes.iter().find(|node| node.key == self.node_name) {
+                        if address.ip().to_string() != local.wg_ip {
+                            errors.push(format!(
+                                "listen_addr must use the local WireGuard IP {}. Remove listen_addr to use the default automatically.",
+                                local.wg_ip
+                            ));
+                        }
+                    }
+                }
+                Err(error) => {
+                    errors.push(format!("listen_addr must look like 10.8.0.1:8787. {error}"))
+                }
             }
         }
         if self.heartbeat_interval_secs == 0 || self.stale_after_secs == 0 {
-            anyhow::bail!("heartbeat and stale intervals must be positive");
+            errors.push(
+                "heartbeat_interval_secs and stale_after_secs must be greater than 0.".to_string(),
+            );
+        } else if self.stale_after_secs < self.heartbeat_interval_secs {
+            errors.push(
+                "stale_after_secs must be at least heartbeat_interval_secs, otherwise healthy nodes may be marked stale."
+                    .to_string(),
+            );
+        }
+        errors
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if let Some(error) = self.validation_errors().first() {
+            bail!("{error}");
         }
         Ok(())
     }
@@ -195,6 +446,26 @@ impl Config {
             .map(|node| (node.key.clone(), format!("https://{}:8787", node.wg_ip)))
             .collect()
     }
+}
+
+fn valid_node_key(key: &str) -> bool {
+    key.len() >= 2
+        && key.len() <= 32
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && !key.starts_with('-')
+}
+
+fn valid_https_url(value: &str) -> bool {
+    reqwest::Url::parse(value)
+        .map(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+        .unwrap_or(false)
 }
 
 pub fn read_secret(env_name: &str, file_name: &str) -> Result<String> {
@@ -222,11 +493,44 @@ mod tests {
 
     #[test]
     fn example_config_is_valid() {
-        let config: Config = toml::from_str(include_str!("../deploy/config.example.toml"))
+        let config = Config::parse(include_str!("../deploy/config.example.toml"))
             .expect("parse example config");
-        config.validate().expect("validate example config");
         assert_eq!(config.nodes.len(), 5);
         assert_eq!(config.local_node().key, "DE-1");
+    }
+
+    #[test]
+    fn minimal_config_uses_defaults() {
+        let config = Config::parse(include_str!("../deploy/config.minimal.toml"))
+            .expect("parse minimal config");
+        assert_eq!(config.mode, Mode::Worker);
+        assert_eq!(config.node_ip, "203.0.113.10");
+        assert_eq!(config.coordinator_url, "https://10.8.0.1:8787");
+        assert_eq!(config.listen_addr, "10.8.0.1:8787");
+        assert_eq!(config.heartbeat_interval_secs, 15);
+        assert_eq!(config.stale_after_secs, 45);
+        assert_eq!(config.speedtest_daily_limit, 20);
+        assert!(config.updates.enabled);
+        assert!(config.speedtest.nightly_msk);
+        assert_eq!(config.local_node().name, "HOME-1");
+        assert_eq!(config.local_node().flag, "🛰️");
+        assert_eq!(config.local_node().front_proxy_label, "NGINX");
+        assert!(config.local_node().tunnels.is_empty());
+        assert_eq!(config.local_node().services.remnanode.target, "rw-core");
+        assert_eq!(
+            config.local_node().services.front_proxy.target,
+            "127.0.0.1:443"
+        );
+    }
+
+    #[test]
+    fn legacy_full_config_keeps_explicit_values() {
+        let config = Config::parse(include_str!("../deploy/config.example.toml"))
+            .expect("parse legacy config");
+        assert_eq!(config.node_ip, "203.0.113.14");
+        assert_eq!(config.coordinator_url, "https://10.8.0.1:8787");
+        assert_eq!(config.listen_addr, "10.8.0.1:8787");
+        assert_eq!(config.local_node().name, "DE-1");
     }
 
     #[test]
@@ -235,16 +539,15 @@ mod tests {
             "listen_addr = \"10.8.0.1:8787\"",
             "listen_addr = \"0.0.0.0:8787\"",
         );
-        let config: Config = toml::from_str(&text).expect("parse config");
-        assert!(config.validate().is_err());
+        let config = Config::parse(&text).expect_err("public listener must fail");
+        assert!(config.to_string().contains("local WireGuard IP"));
     }
 
     #[test]
     fn rejects_ipv6_node_addresses() {
         let text = include_str!("../deploy/config.example.toml")
             .replace("wg_ip = \"10.8.0.5\"", "wg_ip = \"fd00::5\"");
-        let config: Config = toml::from_str(&text).expect("parse config");
-        let error = config.validate().expect_err("IPv6 must fail");
+        let error = Config::parse(&text).expect_err("IPv6 must fail");
         assert!(error.to_string().contains("IPv4"));
     }
 
@@ -256,8 +559,10 @@ mod tests {
             ("ip = \"203.0.113.12\"", "ip = \"203.0.113.11\""),
             ("priority = 50", "priority = 40"),
         ] {
-            let config: Config = toml::from_str(&base.replace(from, to)).expect("parse config");
-            assert!(config.validate().is_err(), "replacement {from} -> {to}");
+            assert!(
+                Config::parse(&base.replace(from, to)).is_err(),
+                "replacement {from} -> {to}"
+            );
         }
     }
 
@@ -267,7 +572,25 @@ mod tests {
             "2222222222222222222222222222222222222222222222222222222222222222",
             "1111111111111111111111111111111111111111111111111111111111111111",
         );
-        let config: Config = toml::from_str(&text).expect("parse config");
-        assert!(config.validate().is_err());
+        assert!(Config::parse(&text).is_err());
+    }
+
+    #[test]
+    fn rejects_path_like_node_keys() {
+        let text = include_str!("../deploy/config.minimal.toml")
+            .replace("node_name = \"HOME-1\"", "node_name = \"../../tmp\"")
+            .replace("key = \"HOME-1\"", "key = \"../../tmp\"");
+        let error = Config::parse(&text).expect_err("unsafe node key must fail");
+        assert!(error.to_string().contains("Node key"));
+    }
+
+    #[test]
+    fn rejects_https_urls_with_embedded_credentials() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "https://xray.example.com/api",
+            "https://user:pass@xray.example.com/api",
+        );
+        let error = Config::parse(&text).expect_err("URL credentials must fail");
+        assert!(error.to_string().contains("without embedded credentials"));
     }
 }

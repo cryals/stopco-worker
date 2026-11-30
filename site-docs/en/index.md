@@ -39,7 +39,8 @@ Installation requires Linux x86_64 with glibc 2.35+, systemd, OpenSSL 3, WireGua
 | Section | Content |
 | --- | --- |
 | [Architecture](architecture.md) | Mesh, leader election, replication and trust boundaries |
-| [Build and quick start](quick-start.md) | Build, PKI, installation and first checks |
+| [Build and quick start](quick-start.md) | Short installation commands |
+| [Simple setup](simple-setup.md) | Step-by-step first-run guide |
 | [Configuration](configuration.md) | TOML fields, fingerprints and service checks |
 | [Deployment](deployment.md) | Systemd, rollout, rollback and failover |
 | [Security](security.md) | Threat model, secrets and supply chain |

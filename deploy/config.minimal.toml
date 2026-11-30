@@ -1,0 +1,19 @@
+# Minimal single-node configuration.
+# Replace every example value before installation.
+# Fields omitted here use safe defaults documented in configuration.md.
+
+node_name = "HOME-1"
+public_api_url = "https://xray.example.com/api/v1/public/proxies"
+alert_chat_id = 123456789
+authorized_chat_ids = [123456789]
+authorized_user_ids = [123456789]
+
+[[nodes]]
+key = "HOME-1"
+ip = "203.0.113.10"
+wg_ip = "10.8.0.1"
+client_cert_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+priority = 10
+
+[updates]
+enabled = true
