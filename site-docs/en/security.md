@@ -75,7 +75,7 @@ The following must remain outside the repository:
 - Write permission is granted only to the separate release job.
 - CI runs `cargo audit` and `cargo deny`.
 - Release binaries and tarballs are signed with Ed25519.
-- The installer verifies the signature, version, and x86-64 ELF format before changing the system.
+- The installer verifies the signature, version, and matching x86-64 or ARM64 ELF format before changing the system.
 - The installer preserves the previous binary/config/unit and rolls back after a failed health check.
 - The root updater uses a pinned public key, restricted GitHub redirects, and strict size limits.
 - The `main` branch requires pull requests, review, and CI checks; Actions are restricted to the workflows used here.

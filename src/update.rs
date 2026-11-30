@@ -12,7 +12,7 @@ use serde::Deserialize;
 use sha2::Digest;
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +28,10 @@ const MAX_RELEASE_BODY: usize = 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 1024 * 1024;
 const HEALTH_DEADLINE: Duration = Duration::from_secs(30);
+const X86_64_BINARY_ASSET: &str = "stopco-worker";
+const X86_64_SIGNATURE_ASSET: &str = "stopco-worker.sig";
+const AARCH64_BINARY_ASSET: &str = "stopco-worker-aarch64-unknown-linux-gnu";
+const AARCH64_SIGNATURE_ASSET: &str = "stopco-worker-aarch64-unknown-linux-gnu.sig";
 
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
@@ -179,15 +183,17 @@ async fn perform_update(config: &Config, client: &Client) -> Result<()> {
         .map(|version| version.to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
+    let (binary_asset_name, signature_asset_name) =
+        release_asset_names().context("unsupported CPU architecture for automatic updates")?;
     let binary_asset = release
         .assets
         .iter()
-        .find(|asset| asset.name == "stopco-worker")
+        .find(|asset| asset.name == binary_asset_name)
         .context("release binary asset missing")?;
     let signature_asset = release
         .assets
         .iter()
-        .find(|asset| asset.name == "stopco-worker.sig")
+        .find(|asset| asset.name == signature_asset_name)
         .context("release signature asset missing")?;
     validate_asset_size(binary_asset, MAX_BINARY_BYTES)?;
     validate_asset_size(signature_asset, MAX_SIGNATURE_BYTES)?;
@@ -205,6 +211,7 @@ async fn perform_update(config: &Config, client: &Client) -> Result<()> {
     .await?;
     make_executable(&binary_path)?;
     verify_signature(&binary_path, &signature_path, Path::new(PUBLIC_KEY_PATH))?;
+    validate_elf_architecture(&binary_path)?;
     let candidate = binary_version(&binary_path)?;
     if candidate != latest {
         bail!(
@@ -355,6 +362,57 @@ fn verify_asset_digest(path: &Path, expected: &str) -> Result<()> {
     let actual = hex::encode(sha2::Sha256::digest(&bytes));
     if !expected.eq_ignore_ascii_case(&actual) {
         bail!("SHA-256 digest mismatch");
+    }
+    Ok(())
+}
+
+fn release_asset_names() -> Option<(&'static str, &'static str)> {
+    if cfg!(target_arch = "x86_64") {
+        Some((X86_64_BINARY_ASSET, X86_64_SIGNATURE_ASSET))
+    } else if cfg!(target_arch = "aarch64") {
+        Some((AARCH64_BINARY_ASSET, AARCH64_SIGNATURE_ASSET))
+    } else {
+        None
+    }
+}
+
+fn expected_elf_machine() -> Option<u16> {
+    if cfg!(target_arch = "x86_64") {
+        Some(0x003e)
+    } else if cfg!(target_arch = "aarch64") {
+        Some(0x00b7)
+    } else {
+        None
+    }
+}
+
+fn validate_elf_architecture(path: &Path) -> Result<()> {
+    let mut header = [0u8; 20];
+    fs::File::open(path)
+        .context("open update candidate")?
+        .read_exact(&mut header)
+        .context("read update candidate ELF header")?;
+    validate_elf_header(&header)
+}
+
+fn validate_elf_header(header: &[u8]) -> Result<()> {
+    let expected = expected_elf_machine().context("unsupported CPU architecture")?;
+    validate_elf_header_for_machine(header, expected)
+}
+
+fn validate_elf_header_for_machine(header: &[u8], expected_machine: u16) -> Result<()> {
+    if header.len() < 20 {
+        bail!("update candidate ELF header is truncated");
+    }
+    if &header[..4] != b"\x7fELF" {
+        bail!("update candidate is not an ELF binary");
+    }
+    if header[4] != 2 || header[5] != 1 {
+        bail!("update candidate must be a 64-bit little-endian ELF binary");
+    }
+    let machine = u16::from_le_bytes([header[18], header[19]]);
+    if machine != expected_machine {
+        bail!("update candidate ELF architecture does not match the host");
     }
     Ok(())
 }
@@ -652,5 +710,39 @@ mod tests {
         assert!(verify_asset_digest(&path, &digest).is_ok());
         assert!(verify_asset_digest(&path, &format!("sha256:{}", "00".repeat(32))).is_err());
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn release_assets_match_the_host_architecture() {
+        let (binary, signature) = release_asset_names().expect("supported release architecture");
+        if cfg!(target_arch = "x86_64") {
+            assert_eq!(binary, X86_64_BINARY_ASSET);
+            assert_eq!(signature, X86_64_SIGNATURE_ASSET);
+        } else if cfg!(target_arch = "aarch64") {
+            assert_eq!(binary, AARCH64_BINARY_ASSET);
+            assert_eq!(signature, AARCH64_SIGNATURE_ASSET);
+        }
+    }
+
+    #[test]
+    fn elf_header_requires_the_matching_64_bit_little_endian_machine() {
+        let mut header = [0u8; 20];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[4] = 2;
+        header[5] = 1;
+        header[18..20].copy_from_slice(&0x003eu16.to_le_bytes());
+        assert!(validate_elf_header_for_machine(&header, 0x003e).is_ok());
+        assert!(validate_elf_header_for_machine(&header, 0x00b7).is_err());
+        assert!(validate_elf_header_for_machine(&header[..19], 0x003e).is_err());
+
+        header[18..20].copy_from_slice(&0x00b7u16.to_le_bytes());
+        assert!(validate_elf_header_for_machine(&header, 0x00b7).is_ok());
+        assert!(validate_elf_header_for_machine(&header, 0x003e).is_err());
+
+        header[4] = 1;
+        assert!(validate_elf_header_for_machine(&header, 0x00b7).is_err());
+        header[4] = 2;
+        header[5] = 2;
+        assert!(validate_elf_header_for_machine(&header, 0x00b7).is_err());
     }
 }

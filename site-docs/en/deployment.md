@@ -32,7 +32,7 @@ Credentials are loaded through `LoadCredential`. Config and credentials are owne
 
 ## Host requirements
 
-- Linux x86-64 with glibc 2.35 or newer and systemd;
+- Linux x86-64 or ARM64 with glibc 2.35 or newer and systemd;
 - root access for installation;
 - OpenSSL 3 and curl;
 - a WireGuard `/32` for the node;
@@ -44,8 +44,13 @@ Credentials are loaded through `LoadCredential`. Config and credentials are owne
 1. Download the binary, signature, and release sources:
 
    ```bash
-   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker
-   curl -fLO https://github.com/cryals/stopco-worker/releases/latest/download/stopco-worker.sig
+   case "$(uname -m)" in
+     x86_64|amd64) asset=stopco-worker ;;
+     aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;
+     *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+   esac
+   curl -fLo stopco-worker "https://github.com/cryals/stopco-worker/releases/latest/download/${asset}"
+   curl -fLo stopco-worker.sig "https://github.com/cryals/stopco-worker/releases/latest/download/${asset}.sig"
    git clone https://github.com/cryals/stopco-worker.git
    cd stopco-worker
    git checkout "$(git describe --tags --abbrev=0)"
@@ -74,7 +79,7 @@ Credentials are loaded through `LoadCredential`. Config and credentials are owne
      ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
    ```
 
-6. The installer verifies the signature, version, and ELF architecture, preserves the previous binary/config/unit, installs the worker, update service, and timer, then restarts and checks both `systemctl is-active` and mTLS `/health`. It rolls back on failure.
+6. The installer detects x86-64 or ARM64 from `uname -m`, verifies the signature, version, and matching ELF machine, preserves the previous binary/config/unit, installs the worker, update service, and timer, then restarts and checks both `systemctl is-active` and mTLS `/health`. It rolls back on failure. The updater selects the release asset for the same architecture and validates the ELF header before executing the candidate.
 
 7. Verify the timer and service:
 

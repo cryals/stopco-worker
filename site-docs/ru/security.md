@@ -75,7 +75,7 @@ Worker предназначен для сети с доверенными peers 
 - Write permission выдаётся отдельному release job.
 - CI запускает `cargo audit` и `cargo deny`.
 - Release binary и tarball подписываются Ed25519.
-- Installer проверяет подпись, версию и x86-64 ELF до изменения системы.
+- Installer проверяет подпись, версию и соответствующий x86-64 или ARM64 ELF до изменения системы.
 - Installer сохраняет предыдущий binary/config/unit и откатывает их при failed health check.
 - Root updater использует pinned public key, ограниченные GitHub redirects и size limits.
 - Ветка `main` защищена обязательными PR, review и CI checks; Actions ограничены списком используемых workflows.

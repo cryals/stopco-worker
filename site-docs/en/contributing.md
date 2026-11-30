@@ -70,6 +70,8 @@ Learn more: [CONTRIBUTING.md](https://github.com/cryals/stopco-worker/blob/main/
 6. Verify the binary and tarball signatures.
 7. Deploy the same hash on every node.
 
+The release job builds `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` on Ubuntu 22.04. It validates both ELF headers, runs both binaries through the native CPU or QEMU, checks the glibc ceiling, and signs each raw binary, tarball, and `SHA256SUMS`. The existing `stopco-worker` and `stopco-worker.sig` assets remain the x86-64 update path. ARM64 uses `stopco-worker-aarch64-unknown-linux-gnu` and its `.sig`; the updater selects them automatically.
+
 ```bash
 git tag -a v0.3.2 -m "stopco-worker v0.3.2"
 git push origin v0.3.2

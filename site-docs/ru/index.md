@@ -28,7 +28,7 @@ cd stopco-worker
 cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
-Для установки нужны Linux x86_64 с glibc 2.35+, systemd, OpenSSL 3, WireGuard и официальный Ookla CLI. Полный порядок описан в [сборке и быстром старте](quick-start.md).
+Для установки нужны Linux x86_64 или ARM64 с glibc 2.35+, systemd, OpenSSL 3, WireGuard и официальный Ookla CLI. Полный порядок описан в [сборке и быстром старте](quick-start.md).
 
 ## Mesh
 
