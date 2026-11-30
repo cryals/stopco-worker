@@ -129,3 +129,9 @@ nightly_msk = true
 # Optional signed GitHub updates. This whole section can be omitted.
 [updates]
 enabled = true
+
+# Optional Prometheus endpoint. Disabled by default.
+# The listener must use this node's WireGuard IP and a different port from mTLS.
+# [metrics]
+# enabled = true
+# listen_addr = "10.8.0.1:9090"

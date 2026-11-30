@@ -5,6 +5,7 @@ mod enroll;
 mod format;
 mod metrics;
 mod models;
+mod prometheus;
 mod services;
 mod speedtest;
 mod telegram;
@@ -185,6 +186,9 @@ fn run_check(config_path: PathBuf, print_listen_addr: bool) -> Result<()> {
     println!("Configuration OK");
     println!("Node: {} ({})", config.node_name, config.node_ip);
     println!("Listen address: {}", config.listen_addr);
+    if config.metrics.enabled {
+        println!("Metrics address: {}", config.metrics.listen_addr);
+    }
     println!("Mesh nodes: {}", config.nodes.len());
     println!(
         "Automatic updates: {}",

@@ -43,6 +43,8 @@ pub struct Config {
     pub speedtest: SpeedtestConfig,
     #[serde(default)]
     pub updates: UpdatesConfig,
+    #[serde(default)]
+    pub metrics: MetricsConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,6 +136,23 @@ impl Default for UpdatesConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub listen_addr: String,
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            listen_addr: String::new(),
+        }
+    }
+}
+
 fn default_speedtest_daily_limit() -> u32 {
     20
 }
@@ -213,6 +232,9 @@ impl Config {
         }
         if self.listen_addr.trim().is_empty() {
             self.listen_addr = format!("{}:8787", local.wg_ip);
+        }
+        if self.metrics.enabled && self.metrics.listen_addr.trim().is_empty() {
+            self.metrics.listen_addr = format!("{}:9090", local.wg_ip);
         }
         for node in &mut self.nodes {
             if node.name.trim().is_empty() {
@@ -428,6 +450,39 @@ impl Config {
                 }
             }
         }
+        if self.metrics.enabled {
+            if matches!(self.mode, Mode::Agent) {
+                errors.push(
+                    "metrics are only supported in worker or coordinator mode.".to_string(),
+                );
+            }
+            match self.metrics.listen_addr.parse::<std::net::SocketAddr>() {
+                Ok(address) => {
+                    if address.port() == 0 {
+                        errors.push(
+                            "metrics.listen_addr cannot use port 0. Use a real port such as 9090."
+                                .to_string(),
+                        );
+                    }
+                    if let Some(local) = self.nodes.iter().find(|node| node.key == self.node_name) {
+                        if address.ip().to_string() != local.wg_ip {
+                            errors.push(format!(
+                                "metrics.listen_addr must use the local WireGuard IP {}.",
+                                local.wg_ip
+                            ));
+                        }
+                    }
+                    if self.listen_addr.parse::<std::net::SocketAddr>().ok() == Some(address) {
+                        errors.push(
+                            "metrics.listen_addr must differ from the mTLS listen_addr.".to_string(),
+                        );
+                    }
+                }
+                Err(error) => errors.push(format!(
+                    "metrics.listen_addr must look like 10.8.0.1:9090. {error}"
+                )),
+            }
+        }
         if self.heartbeat_interval_secs == 0 || self.stale_after_secs == 0 {
             errors.push(
                 "heartbeat_interval_secs and stale_after_secs must be greater than 0.".to_string(),
@@ -543,6 +598,8 @@ mod tests {
         assert_eq!(config.stale_after_secs, 45);
         assert_eq!(config.speedtest_daily_limit, 20);
         assert!(config.updates.enabled);
+        assert!(!config.metrics.enabled);
+        assert!(config.metrics.listen_addr.is_empty());
         assert!(config.speedtest.nightly_msk);
         assert_eq!(config.local_node().name, "HOME-1");
         assert_eq!(config.local_node().flag, "🛰️");
@@ -651,5 +708,44 @@ mod tests {
         );
         let error = Config::parse(&text).expect_err("URL credentials must fail");
         assert!(error.to_string().contains("without embedded credentials"));
+    }
+
+    #[test]
+    fn metrics_listener_defaults_to_local_wireguard() {
+        let text = include_str!("../deploy/config.minimal.toml")
+            .replace("[[nodes]]", "[metrics]\nenabled = true\n\n[[nodes]]");
+        let config = Config::parse(&text).expect("parse metrics config");
+        assert!(config.metrics.enabled);
+        assert_eq!(config.metrics.listen_addr, "10.8.0.1:9090");
+    }
+
+    #[test]
+    fn rejects_metrics_listener_outside_wireguard() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "[[nodes]]",
+            "[metrics]\nenabled = true\nlisten_addr = \"0.0.0.0:9090\"\n\n[[nodes]]",
+        );
+        let error = Config::parse(&text).expect_err("public metrics listener must fail");
+        assert!(error.to_string().contains("metrics.listen_addr must use"));
+    }
+
+    #[test]
+    fn rejects_metrics_listener_on_mtls_port() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "[[nodes]]",
+            "[metrics]\nenabled = true\nlisten_addr = \"10.8.0.1:8787\"\n\n[[nodes]]",
+        );
+        let error = Config::parse(&text).expect_err("shared listener must fail");
+        assert!(error.to_string().contains("must differ"));
+    }
+
+    #[test]
+    fn rejects_metrics_in_legacy_agent_mode() {
+        let text = include_str!("../deploy/config.minimal.toml").replace(
+            "[[nodes]]",
+            "mode = \"agent\"\n[metrics]\nenabled = true\n\n[[nodes]]",
+        );
+        let error = Config::parse(&text).expect_err("agent metrics must fail");
+        assert!(error.to_string().contains("only supported"));
     }
 }
