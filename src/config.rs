@@ -136,21 +136,12 @@ impl Default for UpdatesConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MetricsConfig {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub listen_addr: String,
-}
-
-impl Default for MetricsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            listen_addr: String::new(),
-        }
-    }
 }
 
 fn default_speedtest_daily_limit() -> u32 {

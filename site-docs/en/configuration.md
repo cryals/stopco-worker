@@ -71,6 +71,16 @@ nightly_msk = true
 
 Nightly tests run sequentially at 00:00 Europe/Moscow. A forced test consumes the shared daily quota only after the command is successfully queued. If any nightly test fails, the leader sends one summary listing the affected nodes and errors.
 
+## Prometheus metrics
+
+```toml
+[metrics]
+enabled = true
+listen_addr = "10.8.0.1:9090"
+```
+
+Metrics are disabled by default. The listener is available only in `worker` or `coordinator` mode, binds to the local WireGuard IP, and does not use mTLS. See [Prometheus metrics](metrics.md) for the scrape contract, metric families, and security boundary.
+
 ## Automatic updates
 
 ```toml
@@ -99,6 +109,8 @@ The leader sends one per-node incident summary, one recovery summary, and one re
 | `stale_after_secs` | `45` |
 | `speedtest_daily_limit` | `20` |
 | `speedtest` | `/usr/local/bin/speedtest`, nightly `true` |
+| `metrics.enabled` | `false` |
+| `metrics.listen_addr` | `<wg_ip>:9090` when enabled |
 | `updates.enabled` | `true` |
 | Node `name` | `key` |
 | Node `flag` | `🛰️` |
@@ -118,6 +130,8 @@ When loading the config, Worker checks:
 - that public and WireGuard addresses are IPv4;
 - that coordinator and public API URLs use HTTPS without embedded credentials;
 - that `listen_addr` matches the local WireGuard IP and uses a non-zero port;
+- that enabled metrics use the local WireGuard IP, a non-zero port, and a different port from mTLS;
+- that metrics are not enabled in legacy `agent` mode;
 - that authorized chat and user lists are not empty;
 - that heartbeat and stale intervals are positive and stale is not lower than heartbeat;
 - that the daily Speedtest quota is positive.
