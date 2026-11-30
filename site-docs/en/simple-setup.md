@@ -13,7 +13,7 @@ One `stopco-worker` will monitor the server, send Telegram messages, and run a d
 On the server:
 
 ```bash
-VERSION=v0.6.0
+VERSION=v0.6.1
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
 curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
 chmod +x stopco-worker
@@ -243,6 +243,10 @@ Check the URL. It must start with `https://` and must not contain a username or 
 ### `stale_after_secs must be at least heartbeat_interval_secs`
 
 Increase `stale_after_secs` or remove both fields to use the defaults `15` and `45`.
+
+### `without control characters` or `port 0`
+
+An invisible character may have been pasted from a messenger. Delete the line and type it again without copied formatting. For URLs, use a normal port such as `443`, not `0`.
 
 ### The service runs but the bot is silent
 

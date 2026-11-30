@@ -185,9 +185,9 @@ def main():
     (output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     max_cpu = max(5.0, math.ceil(max(item["cpu_one_core_max_percent"] for item in summary.values()) / 5) * 5)
     max_memory = max(16.0, math.ceil(max(item["memory_peak_mib"] for item in summary.values()) / 8) * 8)
-    line_chart(cpu_series, "Stopco Worker v0.5.5 resource sample", "percent", max_cpu,
+    line_chart(cpu_series, "Stopco Worker v0.6.1 resource sample", "percent", max_cpu,
                output_dir / "performance-worker.svg")
-    line_chart(memory_series, "Stopco Worker v0.5.5 memory sample", "MiB", max_memory,
+    line_chart(memory_series, "Stopco Worker v0.6.1 memory sample", "MiB", max_memory,
                output_dir / "performance-memory.svg")
     chart_results = {node: result for node, result in speedtests.items() if "error" not in result}
     if chart_results:

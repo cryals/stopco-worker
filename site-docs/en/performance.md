@@ -1,4 +1,4 @@
-# v0.5.5 performance
+# v0.6.1 performance
 
 Measured on five production nodes on 30 November 2026. Worker ran normally: heartbeats, gossip, election, proxy API polling, Telegram polling, and local service checks. Direct Ookla Speedtests ran sequentially at the same time.
 
@@ -41,13 +41,15 @@ Service limits are identical: `CPUQuota=50%`, `MemoryMax=128M`, and `TasksMax=96
 
 | Node | Samples | CPU avg, % of one core | CPU p95 | CPU max | CPU avg, % of host | RAM avg | RAM peak | Max tasks |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| RU-1 | 132 | 0.53% | 0.83% | 0.88% | 0.53% | 2.67 MiB | 3.79 MiB | 2 |
-| RU-2 | 132 | 0.49% | 0.79% | 1.39% | 0.49% | 3.05 MiB | 4.20 MiB | 2 |
-| PL-1 | 132 | 0.91% | 1.39% | 2.51% | 0.91% | 2.88 MiB | 5.74 MiB | 3 |
-| DE-1 | 133 | 0.42% | 0.59% | 0.70% | 0.11% | 3.25 MiB | 3.40 MiB | 3 |
-| SE-1 | 131 | 1.53% | 2.59% | 5.03% | 0.76% | 2.78 MiB | 2.93 MiB | 3 |
+| RU-1 | 133 | 0.54% | 0.86% | 0.91% | 0.54% | 2.62 MiB | 3.78 MiB | 2 |
+| RU-2 | 132 | 0.48% | 0.78% | 0.82% | 0.48% | 2.71 MiB | 3.85 MiB | 3 |
+| PL-1 | 132 | 1.03% | 1.61% | 2.67% | 1.03% | 2.80 MiB | 3.93 MiB | 2 |
+| DE-1 | 133 | 0.44% | 0.64% | 0.76% | 0.11% | 3.00 MiB | 3.11 MiB | 2 |
+| SE-1 | 131 | 1.55% | 2.64% | 2.96% | 0.78% | 2.70 MiB | 3.16 MiB | 3 |
 
-Duration: 659-660 seconds. `read_bytes_delta` and `write_bytes_delta` are zero on every node during the interval. The highest CPU peak is 5.03% of one core on SE-1. The highest memory peak is 5.74 MiB on PL-1 against a 128 MiB limit.
+Duration: 660-661 seconds. `read_bytes_delta` and `write_bytes_delta` are zero on every node during the interval. The highest CPU peak is 2.96% of one core on SE-1. The highest memory peak is 3.93 MiB on PL-1 against a 128 MiB limit.
+
+The previous v0.5.5 sample peaked at 5.03% CPU and 5.74 MiB RAM. This is not a controlled A/B test because network conditions and selected Speedtest servers differ, but there is no load regression.
 
 ![CPU across all five nodes](../assets/performance-worker.svg)
 
@@ -57,13 +59,13 @@ Duration: 659-660 seconds. `read_bytes_delta` and `write_bytes_delta` are zero o
 
 | Node | Server | Download | Upload | Ping | Duration |
 | --- | --- | ---: | ---: | ---: | ---: |
-| RU-1 | Valoo, Helsinki | 13210.34 Mbps | 3026.17 Mbps | 5.950 ms | 27 s |
-| RU-2 | Valoo, Helsinki | 6764.14 Mbps | 2999.12 Mbps | 6.308 ms | 55 s |
-| PL-1 | Play, Warszawa | 7300.45 Mbps | 9747.87 Mbps | 1.760 ms | 21 s |
-| DE-1 | Senko, Frankfurt | 964.25 Mbps | 975.79 Mbps | 0.099 ms | 16 s |
-| SE-1 | RETN, Stockholm | 3521.08 Mbps | 1932.53 Mbps | 30.139 ms | 32 s |
+| RU-1 | Valoo, Helsinki | 11006.26 Mbps | 3022.61 Mbps | 5.808 ms | 45 s |
+| RU-2 | Valoo, Helsinki | 6641.34 Mbps | 2998.03 Mbps | 6.130 ms | 55 s |
+| PL-1 | Play, Warszawa | 6860.63 Mbps | 10185.94 Mbps | 1.958 ms | 22 s |
+| DE-1 | Senko, Frankfurt | 955.95 Mbps | 974.74 Mbps | 0.107 ms | 16 s |
+| SE-1 | RETN, Stockholm | 3022.34 Mbps | 3448.60 Mbps | 26.855 ms | 32 s |
 
-RU-1 required a retry after a temporary Ookla configuration SSL error. SE-1 succeeded on the first retry after a temporary `Cannot open socket` error. Both final tests succeeded with zero packet loss.
+RU-1 and RU-2 succeeded on the first retry after temporary network errors. All final tests succeeded with zero packet loss.
 
 ![Ookla Speedtest by node](../assets/speedtest.svg)
 
@@ -74,12 +76,6 @@ RU-1 required a retry after a temporary Ookla configuration SSL error. SE-1 succ
 - `memory_peak` is the cgroup peak, including child processes. Normal Worker RSS is well below the 128 MiB limit.
 - `read_bytes` and `write_bytes` are real storage operations by the main process, not network traffic.
 - Speedtests ran directly through the Ookla CLI. Worker was measured concurrently, but Speedtest's own cost is outside its cgroup. A Telegram forced command requires an authorized user and is verified separately.
-
-## Screenshot
-
-Screenshot of the local MkDocs build of this page:
-
-![Performance page screenshot](../assets/performance-docs.png)
 
 ## Raw data
 

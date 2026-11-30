@@ -80,6 +80,10 @@ The following must remain outside the repository:
 - The root updater uses a pinned public key, restricted GitHub redirects, and strict size limits.
 - The `main` branch requires pull requests, review, and CI checks; Actions are restricted to the workflows used here.
 
+## v0.6.0 configuration audit
+
+Audit results for defaults, `check`, installer preflight, and token setup: [security-audit-2026-11-30-config.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-config.md). Findings were fixed in `v0.6.1`.
+
 ## Reporting a vulnerability
 
 Do not post tokens, keys, or production configs in an issue. Use the private channel described in [SECURITY.md](https://github.com/cryals/stopco-worker/blob/main/SECURITY.md) and include a minimal reproduction without secrets.

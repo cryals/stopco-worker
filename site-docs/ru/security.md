@@ -80,6 +80,10 @@ Worker предназначен для сети с доверенными peers 
 - Root updater использует pinned public key, ограниченные GitHub redirects и size limits.
 - Ветка `main` защищена обязательными PR, review и CI checks; Actions ограничены списком используемых workflows.
 
+## Аудит конфигурации v0.6.0
+
+Результаты аудита defaults, `check`, installer preflight и token setup: [security-audit-2026-11-30-config.md](https://github.com/cryals/stopco-worker/blob/main/docs/security-audit-2026-11-30-config.md). Находки исправлены в `v0.6.1`.
+
 ## Сообщение об уязвимости
 
 Не публикуйте токены, ключи или production-конфиги в issue. Используйте приватный канал из [SECURITY.md](https://github.com/cryals/stopco-worker/blob/main/SECURITY.md) и приложите минимальное воспроизведение без секретов.
