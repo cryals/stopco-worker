@@ -102,6 +102,8 @@ if [[ "${elf_header:0:8}" != "7f454c46" || "${elf_header:8:2}" != "02" || "${elf
   exit 1
 fi
 
+"$TMP_DIR/stopco-worker.new" check --config "$CONFIG"
+
 if ! id stopco-worker >/dev/null 2>&1; then
   useradd --system --home-dir /var/lib/stopco-worker --shell /usr/sbin/nologin stopco-worker
 fi
@@ -151,7 +153,7 @@ for _ in $(seq 1 30); do
     healthy=true
     break
   fi
-  listen_addr="$(awk -F'"' '/^listen_addr[[:space:]]*=/{print $2; exit}' /etc/stopco-worker/config.toml)"
+  listen_addr="$(/usr/local/bin/stopco-worker check --config /etc/stopco-worker/config.toml --print-listen-addr)"
   if [[ -n "$listen_addr" ]] && curl --noproxy '*' --silent --show-error --fail \
     --max-time 4 --cacert /etc/stopco-worker/credentials/ca.pem \
     --cert /etc/stopco-worker/credentials/client-cert.pem \

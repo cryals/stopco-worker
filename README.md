@@ -43,7 +43,7 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 ## Установка
 
 1. Создайте PKI офлайн: `./deploy/generate-pki.sh /secure/path/stopco-pki`.
-2. Заполните `config.toml` на основе `deploy/config.example.toml`.
+2. Для первой ноды скопируйте `deploy/config.minimal.toml` в `config.toml`. Полный пример с комментариями находится в `deploy/config.example.toml`.
 3. Укажите WireGuard IP и SHA-256 fingerprint DER client certificate каждой ноды.
 4. Скачайте подписанный release-бинарник и `.sig`.
 5. Проверьте подпись публичным ключом:
@@ -53,7 +53,8 @@ openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub \
   -rawin -in stopco-worker -sigfile stopco-worker.sig
 ```
 
-6. Установите worker:
+6. Проверьте конфиг: `./stopco-worker check --config config.toml`.
+7. Установите worker:
 
 ```bash
 sudo ./deploy/install.sh worker \
@@ -124,6 +125,7 @@ sudo /usr/local/bin/stopco-worker update --config /etc/stopco-worker/config.toml
 | --- | --- |
 | Архитектура и выбор лидера | [Architecture](https://cryals.github.io/stopco-worker/ru/architecture/) |
 | Сборка и первый запуск | [Quick start](https://cryals.github.io/stopco-worker/ru/quick-start/) |
+| Простая настройка | [Simple setup](https://cryals.github.io/stopco-worker/ru/simple-setup/) |
 | Добавление новой ноды | [Add a node](https://cryals.github.io/stopco-worker/ru/adding-node/) |
 | Конфигурация и PKI | [Configuration](https://cryals.github.io/stopco-worker/ru/configuration/) |
 | Systemd, rollout и откат | [Deployment](https://cryals.github.io/stopco-worker/ru/deployment/) |

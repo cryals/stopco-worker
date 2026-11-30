@@ -1,31 +1,63 @@
-mode = "worker"
+# Stopco Worker configuration.
+# Copy this file, then replace every example IP, fingerprint and Telegram ID.
+# Required fields are marked "REQUIRED". Everything else has a safe default.
+
+# REQUIRED: key of this node from the [[nodes]] list below.
 node_name = "DE-1"
+
+# Optional: public IP shown in Telegram. Defaults to the local node's ip.
 node_ip = "203.0.113.14"
+
+# Optional: legacy coordinator address. Defaults to https://<local wg_ip>:8787.
 coordinator_url = "https://10.8.0.1:8787"
+
+# Optional: mTLS listener. Defaults to <local wg_ip>:8787.
 listen_addr = "10.8.0.1:8787"
+
+# REQUIRED: HTTPS endpoint that returns proxy health data.
 public_api_url = "https://xray.stopco.ru/api/v1/public/proxies"
+
+# REQUIRED: Telegram chat that receives alerts.
 alert_chat_id = 123456789
+
+# REQUIRED: Telegram chats allowed to use /status and /speedtest.
 authorized_chat_ids = [123456789]
+
+# REQUIRED: Telegram users allowed to use /status and /speedtest.
+# In a group, both the chat and the user must be listed.
 authorized_user_ids = [123456789]
+
+# Optional: maximum forced Speedtests per Moscow day. Default: 20.
 speedtest_daily_limit = 20
+
+# Optional: local state directory. Default: /var/lib/stopco-worker.
 state_dir = "/var/lib/stopco-worker"
+
+# Optional: heartbeat and stale thresholds. Defaults: 15 and 45 seconds.
 heartbeat_interval_secs = 15
 stale_after_secs = 45
 
+# Each [[nodes]] block describes one mesh node.
+# REQUIRED: key, ip, wg_ip, client_cert_sha256 and priority.
+# Optional: name, flag, front_proxy_label, tunnels and services.
 [[nodes]]
 name = "SPB-1"
 key = "RU-1"
 ip = "203.0.113.11"
 wg_ip = "10.8.0.6"
+# SHA-256 of the DER client certificate, not of the PEM file.
 client_cert_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+# Lower priority wins leader election. Every node needs a unique value.
 priority = 40
 flag = "🇷🇺"
 front_proxy_label = "NGINX"
+# Optional tunnel labels used by the Telegram status and alerts.
 tunnels = [
   { label = "PL-1", proxy_contains = "[SPB1-PL1]" },
   { label = "DE-1", proxy_contains = "[SPB1-DE1]" },
   { label = "SE-1", proxy_contains = "[SPB1-SE1]" },
 ]
+# Optional checks. Defaults: rw-core process and local TCP port 443.
 services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy = { kind = "tcp", target = "127.0.0.1:443" } }
 
 [[nodes]]
@@ -89,9 +121,11 @@ tunnels = [
 ]
 services = { remnanode = { kind = "process", target = "rw-core" }, front_proxy = { kind = "tcp", target = "127.0.0.1:443" } }
 
+# Optional Speedtest settings. This whole section can be omitted.
 [speedtest]
 binary = "/usr/local/bin/speedtest"
 nightly_msk = true
 
+# Optional signed GitHub updates. This whole section can be omitted.
 [updates]
 enabled = true

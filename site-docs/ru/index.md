@@ -39,7 +39,8 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu
 | Раздел | Содержание |
 | --- | --- |
 | [Архитектура](architecture.md) | Mesh, выбор лидера, репликация и границы доверия |
-| [Сборка и быстрый старт](quick-start.md) | Сборка, PKI, установка и первая проверка |
+| [Сборка и быстрый старт](quick-start.md) | Короткие команды для установки |
+| [Простая настройка](simple-setup.md) | Пошаговый гайд для первого запуска |
 | [Конфигурация](configuration.md) | Поля TOML, fingerprints и service checks |
 | [Развёртывание](deployment.md) | Systemd, rollout, откат и failover |
 | [Безопасность](security.md) | Модель угроз, секреты и supply chain |

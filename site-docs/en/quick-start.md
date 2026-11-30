@@ -1,20 +1,97 @@
-# Build and quick start
+# Quick start
 
-## Requirements
+The clearest path with explanations is [Simple setup](simple-setup.md). This page is short: commands only, for an experienced user.
 
-- Rust 1.88 or newer.
-- Cargo and Git.
-- A Linux toolchain with a linker for Linux x86_64 release builds.
-- OpenSSL 3 and systemd for installation.
-- WireGuard for the mesh network.
-- The official Ookla CLI at `/usr/local/bin/speedtest` if Speedtests are required.
-
-## Build
+## 1. Download the release
 
 ```bash
+VERSION=v0.6.0
+curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker"
+curl -fLO "https://github.com/cryals/stopco-worker/releases/download/${VERSION}/stopco-worker.sig"
+chmod +x stopco-worker
+
 git clone https://github.com/cryals/stopco-worker.git
 cd stopco-worker
+git checkout "$VERSION"
+cd ..
+```
 
+Verify the signature:
+
+```bash
+openssl pkeyutl -verify -pubin \
+  -inkey stopco-worker/deploy/release-signing.pub -rawin \
+  -in stopco-worker -sigfile stopco-worker.sig
+```
+
+## 2. Create PKI
+
+```bash
+./stopco-worker/deploy/generate-pki.sh /root/stopco-pki
+```
+
+Keep `ca.key` offline. Only public certificates and the release verification public key belong in Git.
+
+## 3. Fill in the config
+
+For the first node:
+
+```bash
+cp stopco-worker/deploy/config.minimal.toml config.toml
+nano config.toml
+```
+
+Replace the example IPs, Telegram IDs, and fingerprint. Calculate the fingerprint with:
+
+```bash
+openssl x509 -in /root/stopco-pki/clients/HOME-1/client-cert.pem \
+  -outform DER | sha256sum
+```
+
+The commented full example is `deploy/config.example.toml`.
+
+## 4. Check the config
+
+```bash
+./stopco-worker check --config config.toml
+```
+
+The command does not start the service. It validates fields, derives defaults, and prints an actionable error when something is wrong.
+
+## 5. Install
+
+Prepare `credentials/HOME-1` using [Simple setup](simple-setup.md#step-8-prepare-credentials), then:
+
+```bash
+sudo ./stopco-worker/deploy/install.sh worker \
+  ./stopco-worker ./config.toml ./credentials/HOME-1 ./stopco-worker.sig
+```
+
+The installer validates the binary and config before changing the system, creates the user, sets `0600`, and starts the service and update timer.
+
+## 6. Check the service
+
+```bash
+systemctl status stopco-worker --no-pager
+systemctl list-timers stopco-worker-update.timer --no-pager
+journalctl -u stopco-worker -n 30 --no-pager
+```
+
+Expected lines:
+
+```text
+starting coordinator
+coordinator mTLS API listening
+proxy API refreshed
+```
+
+## Build from source
+
+This is optional. Releases already contain a ready binary.
+
+You need Rust 1.88+, Cargo, Git, and a Linux x86_64 toolchain with a linker.
+
+```bash
 cargo fmt --all -- --check
 cargo check --all-targets --locked
 cargo test --all-targets --locked
@@ -22,99 +99,8 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --release --locked --target x86_64-unknown-linux-gnu
 ```
 
-The resulting binary is located here:
+Output:
 
 ```text
 target/x86_64-unknown-linux-gnu/release/stopco-worker
 ```
-
-## Verify the release
-
-Releases are published on [GitHub Releases](https://github.com/cryals/stopco-worker/releases). The binary and tarball each have a separate `.sig` file.
-
-```bash
-openssl pkeyutl -verify -pubin \
-  -inkey deploy/release-signing.pub -rawin \
-  -in stopco-worker -sigfile stopco-worker.sig
-```
-
-The installer performs this check itself. Do not install an unsigned binary.
-
-## PKI
-
-Create a private CA offline:
-
-```bash
-./deploy/generate-pki.sh /secure/path/stopco-pki
-```
-
-The script creates:
-
-- `ca.pem` and `ca.key`;
-- a client/server certificate and key for each node;
-- a SAN containing the node's WireGuard IP;
-- a client CN and DNS SAN containing the node key.
-
-Keep `ca.key` offline. Only `ca.pem`, public certificates, and the release verification public key belong in Git.
-
-## Configuration
-
-Copy the example and replace the documentation values:
-
-```bash
-cp deploy/config.example.toml config.toml
-```
-
-For each node, set:
-
-- its own `node_name`, `node_ip`, and `listen_addr`;
-- the shared peer list and each peer's WireGuard IP;
-- the SHA-256 fingerprint of each peer's DER client certificate;
-- priority, tunnel labels, and service checks;
-- `authorized_chat_ids`, `authorized_user_ids`, and `speedtest_daily_limit`;
-- `[updates] enabled = true` for signed automatic updates.
-
-Calculate the fingerprint with:
-
-```bash
-openssl x509 -in client-cert.pem -outform DER | sha256sum
-```
-
-## Installation
-
-Prepare the credentials directory:
-
-```text
-credentials/
-  ca.pem
-  client-cert.pem
-  client-key.pem
-  server-cert.pem
-  server-key.pem
-  telegram-token
-```
-
-Run the installer:
-
-```bash
-sudo ./deploy/install.sh worker \
-  ./stopco-worker ./config.toml ./credentials ./stopco-worker.sig
-```
-
-The installer creates the `stopco-worker` user, validates the unit, sets `0600` permissions, and restarts the service.
-
-## First check
-
-```bash
-systemctl status stopco-worker
-journalctl -u stopco-worker -f
-
-curl --cacert credentials/ca.pem \
-  --cert credentials/client-cert.pem \
-  --key credentials/client-key.pem \
-  https://10.200.0.1:8787/health
-```
-
-Expected response: `ok`. A request without a client certificate must fail with a TLS error.
-
-Once the mesh is running, add another node with `stopco-worker node add`. The full procedure is in [Add a node](adding-node.md).

@@ -43,7 +43,7 @@ Output: `target/x86_64-unknown-linux-gnu/release/stopco-worker`.
 ## Install
 
 1. Create the PKI offline: `./deploy/generate-pki.sh /secure/path/stopco-pki`.
-2. Fill in `config.toml` using `deploy/config.example.toml`.
+2. For the first node, copy `deploy/config.minimal.toml` to `config.toml`. The commented full example is `deploy/config.example.toml`.
 3. Set the WireGuard IP and DER client-certificate SHA-256 fingerprint for every node.
 4. Download a signed release binary and its `.sig` file.
 5. Verify the signature:
@@ -53,7 +53,8 @@ openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pub \
   -rawin -in stopco-worker -sigfile stopco-worker.sig
 ```
 
-6. Install the worker:
+6. Validate the config: `./stopco-worker check --config config.toml`.
+7. Install the worker:
 
 ```bash
 sudo ./deploy/install.sh worker \
@@ -124,6 +125,7 @@ The private CA key, production configuration, tokens and operational bundles are
 | --- | --- |
 | Architecture and leader election | [Architecture](https://cryals.github.io/stopco-worker/en/architecture/) |
 | Build and first run | [Quick start](https://cryals.github.io/stopco-worker/en/quick-start/) |
+| Simple setup | [Simple setup](https://cryals.github.io/stopco-worker/en/simple-setup/) |
 | Add a node | [Add a node](https://cryals.github.io/stopco-worker/en/adding-node/) |
 | Configuration and PKI | [Configuration](https://cryals.github.io/stopco-worker/en/configuration/) |
 | Systemd, rollout and rollback | [Deployment](https://cryals.github.io/stopco-worker/en/deployment/) |
