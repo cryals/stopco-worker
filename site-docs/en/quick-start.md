@@ -5,7 +5,7 @@ The clearest path with explanations is [Simple setup](simple-setup.md). This pag
 ## 1. Download the release
 
 ```bash
-VERSION=v0.7.0
+VERSION=v0.7.1
 case "$(uname -m)" in
   x86_64|amd64) asset=stopco-worker ;;
   aarch64|arm64) asset=stopco-worker-aarch64-unknown-linux-gnu ;;

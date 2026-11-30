@@ -32,6 +32,16 @@
 - Installer validates the candidate config before changing the system and uses the effective derived listen address for health checks.
 - Config validation rejects unsafe node keys, URL credentials, zero ports, invalid Telegram IDs, and stale thresholds below the heartbeat interval.
 
+## [0.7.1] - 2026-11-30
+
+### Security
+
+- Installer validates the candidate ELF architecture before executing `--version` or `check`.
+
+### Fixed
+
+- Audit documentation records the v0.7.0 installer finding and its v0.7.1 regression proof.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added
@@ -220,4 +230,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.7.1...HEAD
