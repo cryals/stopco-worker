@@ -135,3 +135,9 @@ enabled = true
 # [metrics]
 # enabled = true
 # listen_addr = "10.8.0.1:9090"
+
+# Optional log format and OTLP trace export. Text logs and no exporter are the defaults.
+# otlp_endpoint is a base URL; Worker appends /v1/traces.
+# [observability]
+# log_format = "json"
+# otlp_endpoint = "http://10.8.0.1:4318"
