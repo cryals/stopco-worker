@@ -96,7 +96,8 @@ if [[ ! "$candidate_version" =~ ^stopco-worker\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Invalid candidate version: $candidate_version" >&2
   exit 1
 fi
-if ! readelf -h "$TMP_DIR/stopco-worker.new" | grep 'X86-64' >/dev/null; then
+elf_header="$(od -An -tx1 -N20 "$TMP_DIR/stopco-worker.new" | tr -d ' \n')"
+if [[ "${elf_header:0:8}" != "7f454c46" || "${elf_header:8:2}" != "02" || "${elf_header:36:4}" != "3e00" ]]; then
   echo "Candidate is not a Linux x86-64 ELF binary" >&2
   exit 1
 fi

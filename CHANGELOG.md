@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Installer validates Linux x86-64 ELF with standard `od`, removing the optional `readelf` dependency.
+
 ## [0.5.5] - 2026-11-30
 
 ### Fixed

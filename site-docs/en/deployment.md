@@ -34,7 +34,7 @@ Credentials are loaded through `LoadCredential`. Config and credentials are owne
 
 - Linux x86-64 with glibc 2.35 or newer and systemd;
 - root access for installation;
-- OpenSSL 3, curl, and readelf;
+- OpenSSL 3 and curl;
 - a WireGuard `/32` for the node;
 - outbound HTTPS to GitHub, Telegram, and the Xray Checker API;
 - synchronized clocks, preferably through chrony or systemd-timesyncd.

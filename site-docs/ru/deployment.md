@@ -34,7 +34,7 @@ Credentials загружаются через `LoadCredential`. Config и creden
 
 - Linux x86-64 с glibc 2.35 или новее и systemd;
 - root-доступ для установки;
-- OpenSSL 3, curl и readelf;
+- OpenSSL 3 и curl;
 - WireGuard `/32` для ноды;
 - исходящий HTTPS к GitHub, Telegram и Xray Checker API;
 - синхронизированные часы, предпочтительно через chrony или systemd-timesyncd.
