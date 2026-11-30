@@ -50,7 +50,7 @@
 ## 7. Packaging and deployment
 
 - [x] Unified hardened systemd unit and `worker` installer role.
-- [x] GitHub Actions release build for Linux x86_64 with glibc 2.35 compatibility (`v0.6.1`).
+- [x] GitHub Actions release builds for Linux x86_64 and ARM64 with glibc 2.35 compatibility.
 - [x] Add safe config defaults, a minimal config, actionable `check`, and plain-language RU/EN setup guides.
 - [x] Deploy identical signed worker bundles to all five nodes.
 - [x] Verify real GitHub auto-update, native signature/digest checks, atomic install, health, timer and no-op behavior.
