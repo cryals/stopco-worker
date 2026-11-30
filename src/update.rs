@@ -138,7 +138,19 @@ pub async fn run(config_path: &Path) -> Result<()> {
         }))
         .build()
         .context("build updater HTTP client")?;
-    let release = fetch_latest_release(&client).await?;
+    if let Err(error) = perform_update(&config, &client).await {
+        notify_update(
+            &config,
+            &format!("❌ {} update failed: {error:#}.", config.node_name),
+        )
+        .await;
+        return Err(error);
+    }
+    Ok(())
+}
+
+async fn perform_update(config: &Config, client: &Client) -> Result<()> {
+    let release = fetch_latest_release(client).await?;
     if release.draft || release.prerelease {
         bail!("latest GitHub release is not stable");
     }
@@ -165,9 +177,9 @@ pub async fn run(config_path: &Path) -> Result<()> {
     let temp = TempDir::new(&config.state_dir)?;
     let binary_path = temp.path.join("stopco-worker");
     let signature_path = temp.path.join("stopco-worker.sig");
-    download_asset(&client, binary_asset, &binary_path, MAX_BINARY_BYTES).await?;
+    download_asset(client, binary_asset, &binary_path, MAX_BINARY_BYTES).await?;
     download_asset(
-        &client,
+        client,
         signature_asset,
         &signature_path,
         MAX_SIGNATURE_BYTES,
@@ -185,33 +197,28 @@ pub async fn run(config_path: &Path) -> Result<()> {
     let binary = fs::read(&binary_path).context("read verified update binary")?;
     install_binary(&binary)?;
     info!(node = %config.node_name, from = %current, to = %latest, "update installed");
-    let health = restart_and_wait(&config).await;
-    match health {
-        Ok(()) => {
-            notify_update(
-                &config,
-                &format!("✅ {} updated: {} → {}.", config.node_name, current, latest),
-            )
-            .await;
-            info!(node = %config.node_name, version = %latest, "update completed");
-            Ok(())
-        }
-        Err(error) => {
-            let rollback = rollback_and_wait(&config).await;
-            let message = match rollback {
-                Ok(()) => format!(
-                    "❌ {} update {} → {} failed: {error:#}. Previous version restored.",
-                    config.node_name, current, latest
-                ),
-                Err(rollback_error) => format!(
-                    "🚨 {} update failed and rollback failed: {error:#}; rollback: {rollback_error:#}.",
-                    config.node_name
-                ),
-            };
-            notify_update(&config, &message).await;
-            bail!(message)
+    if let Err(error) = restart_and_wait(config).await {
+        let rollback = rollback_and_wait(config).await;
+        match rollback {
+            Ok(()) => bail!(
+                "{} → {} health check failed: {error:#}; previous version restored",
+                current,
+                latest
+            ),
+            Err(rollback_error) => bail!(
+                "{} → {} health check failed: {error:#}; rollback failed: {rollback_error:#}",
+                current,
+                latest
+            ),
         }
     }
+    notify_update(
+        config,
+        &format!("✅ {} updated: {} → {}.", config.node_name, current, latest),
+    )
+    .await;
+    info!(node = %config.node_name, version = %latest, "update completed");
+    Ok(())
 }
 
 fn validate_asset_size(asset: &GithubAsset, maximum: u64) -> Result<()> {

@@ -141,7 +141,12 @@ fn disabled_updater_exits_without_network_access() {
         .args(["update", "--config"])
         .arg(&config));
     assert_success(&output);
-    assert!(String::from_utf8_lossy(&output.stderr).is_empty());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("automatic updates disabled"));
 }
 
 #[test]

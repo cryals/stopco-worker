@@ -11,6 +11,9 @@ PUBLIC_KEY="$SCRIPT_DIR/release-signing.pub"
 TMP_DIR=""
 INSTALL_IN_PROGRESS=false
 ROLLBACK_FAILED=false
+HAD_CONFIG=false
+HAD_BINARY=false
+HAD_UNIT=false
 
 on_error() {
   local status=$?
@@ -32,18 +35,28 @@ trap cleanup EXIT
 rollback() {
   local failed=0
   systemctl stop stopco-worker.service >/dev/null 2>&1 || true
-  if [[ -f "$TMP_DIR/stopco-worker.previous" ]]; then
+  if [[ "$HAD_BINARY" == true && -f "$TMP_DIR/stopco-worker.previous" ]]; then
     install -m 0755 "$TMP_DIR/stopco-worker.previous" /usr/local/bin/stopco-worker || failed=1
+  elif [[ "$HAD_BINARY" != true ]]; then
+    rm -f /usr/local/bin/stopco-worker || failed=1
   fi
-  if [[ -d "$TMP_DIR/config.previous" ]]; then
+  if [[ "$HAD_CONFIG" == true && -d "$TMP_DIR/config.previous" ]]; then
     rm -rf /etc/stopco-worker
     cp -a "$TMP_DIR/config.previous" /etc/stopco-worker || failed=1
+  elif [[ "$HAD_CONFIG" != true ]]; then
+    rm -rf /etc/stopco-worker || failed=1
   fi
-  if [[ -f "$TMP_DIR/unit.previous" ]]; then
+  if [[ "$HAD_UNIT" == true && -f "$TMP_DIR/unit.previous" ]]; then
     install -m 0644 "$TMP_DIR/unit.previous" /etc/systemd/system/stopco-worker.service || failed=1
+  elif [[ "$HAD_UNIT" != true ]]; then
+    rm -f /etc/systemd/system/stopco-worker.service || failed=1
   fi
   systemctl daemon-reload || failed=1
-  systemctl restart stopco-worker.service || failed=1
+  if [[ "$HAD_UNIT" == true ]]; then
+    systemctl restart stopco-worker.service || failed=1
+  else
+    systemctl stop stopco-worker.service >/dev/null 2>&1 || true
+  fi
   if [[ "$failed" -ne 0 ]]; then
     ROLLBACK_FAILED=true
     echo "CRITICAL: installer rollback failed; backups preserved in $TMP_DIR." >&2
@@ -92,18 +105,21 @@ if ! id stopco-worker >/dev/null 2>&1; then
   useradd --system --home-dir /var/lib/stopco-worker --shell /usr/sbin/nologin stopco-worker
 fi
 
+if [[ -d /etc/stopco-worker ]]; then HAD_CONFIG=true; fi
+if [[ -f /usr/local/bin/stopco-worker ]]; then HAD_BINARY=true; fi
+if [[ -f /etc/systemd/system/stopco-worker.service ]]; then HAD_UNIT=true; fi
 install -d -m 0755 /usr/local/bin /etc/stopco-worker /etc/systemd/system
 install -d -o stopco-worker -g stopco-worker -m 0700 \
   /etc/stopco-worker/credentials /var/lib/stopco-worker
 chown -R stopco-worker:stopco-worker /var/lib/stopco-worker
 
-if [[ -d /etc/stopco-worker ]]; then
+if [[ "$HAD_CONFIG" == true ]]; then
   cp -a /etc/stopco-worker "$TMP_DIR/config.previous"
 fi
-if [[ -f /etc/systemd/system/stopco-worker.service ]]; then
+if [[ "$HAD_UNIT" == true ]]; then
   cp -a /etc/systemd/system/stopco-worker.service "$TMP_DIR/unit.previous"
 fi
-if [[ -f /usr/local/bin/stopco-worker ]]; then
+if [[ "$HAD_BINARY" == true ]]; then
   install -m 0755 /usr/local/bin/stopco-worker "$TMP_DIR/stopco-worker.previous"
   install -m 0755 /usr/local/bin/stopco-worker /usr/local/bin/stopco-worker.previous
 fi

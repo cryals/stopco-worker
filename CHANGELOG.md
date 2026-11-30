@@ -2,6 +2,14 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.5.1] - 2026-11-30
+
+### Fixed
+
+- Updater now sends a Telegram failure message for download, signature, validation, and installation errors, not only post-install health failures.
+- Updater logs scheduled checks, installed versions, no-op checks, and completion through systemd journal.
+- Installer rollback now handles first installation correctly when no previous binary, config, or unit exists.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added
@@ -138,4 +146,4 @@
 - mTLS full mesh, redundant WireGuard paths and leader failover.
 - Telegram status, alerts and nightly Speedtests.
 
-[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/cryals/stopco-worker/compare/v0.5.1...HEAD
