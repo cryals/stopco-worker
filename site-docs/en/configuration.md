@@ -104,7 +104,7 @@ When `enabled = false`, the timer exits without network access or system changes
 
 ## Alerts
 
-The leader sends one per-node incident summary, one recovery summary, and one reminder every 30 minutes while an incident remains active. A recovery is only reported for checks whose down alert was actually delivered, and only after two consecutive healthy samples; unknown Proxy API data keeps an incident open instead of resolving it. Short transitions are throttled for five minutes, but a persistent outage is not lost: a reminder is still sent. Proxy API unavailability is a separate incident. Nightly Speedtest failures are reduced to one short line per node and one Telegram-sized message. Telegram transport is limited to one message per second and 20 messages per minute per chat, and `retry_after` is respected.
+The leader sends one per-node incident summary, one recovery summary, and one reminder every 30 minutes while an incident remains active. A recovery is only reported for checks whose down alert was actually delivered; tunnel checks additionally require two consecutive healthy proxy polls. Unknown Proxy API data keeps an incident open instead of resolving it. Short transitions are throttled for five minutes, but a persistent outage is not lost: a reminder is still sent. Proxy API unavailability is a separate incident. Nightly Speedtest failures are reduced to one short line per node and one Telegram-sized message. Telegram transport is limited to one message per second and 20 messages per minute per chat, and `retry_after` is respected.
 
 ## Defaults
 

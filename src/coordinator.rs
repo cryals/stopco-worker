@@ -1041,11 +1041,11 @@ impl Coordinator {
                         let reminder = inner
                             .proxy_down_since
                             .is_some_and(|since| now.duration_since(since) >= INCIDENT_REMINDER);
-                        let throttle_ready = inner
+                        let reminder_ready = inner
                             .proxy_last_notified
-                            .map(|last| now.duration_since(last) >= ALERT_THROTTLE)
+                            .map(|last| now.duration_since(last) >= INCIDENT_REMINDER)
                             .unwrap_or(true);
-                        if reminder && throttle_ready {
+                        if reminder && reminder_ready {
                             events.push(
                                 "⚠️ Proxy API still unavailable; tunnel checks remain unknown."
                                     .to_string(),
@@ -1709,16 +1709,12 @@ fn update_incident(
         || current_down
             .iter()
             .any(|check| !record.announced.contains(check));
-    record.announced.retain(|check| !recovered.contains(check));
+    let was_announcing = !record.announced.is_empty();
     if record.started_at.is_none() && !current_down.is_empty() {
         record.started_at = Some(now);
     }
-    if record.announced.is_empty() && current_down.is_empty() {
-        record.started_at = None;
-        return None;
-    }
 
-    let first_announcement = record.announced.is_empty() && !current_down.is_empty();
+    let first_announcement = !was_announcing && !current_down.is_empty();
     let throttle_ready = record
         .last_notified
         .map(|last| now.duration_since(last) >= ALERT_THROTTLE)
@@ -1734,6 +1730,9 @@ fn update_incident(
         return None;
     }
 
+    // A throttled update must not forget which checks recovered: keeping them
+    // announced lets the deferred recovery be emitted once the throttle lifts.
+    record.announced.retain(|check| !recovered.contains(check));
     let checks = if current_down.is_empty() {
         record.announced.iter().cloned().collect::<Vec<_>>()
     } else {
@@ -2717,6 +2716,48 @@ mod tests {
         assert!(
             update_incident(definition, &mut record, up, now + Duration::from_secs(15)).is_none()
         );
+        assert!(record.announced.is_empty());
+    }
+
+    #[test]
+    fn throttled_partial_recovery_is_not_lost() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let both_down = AlertState {
+            tunnels: HashMap::from([
+                ("XHTTP".to_string(), HealthState::Down),
+                ("HY2".to_string(), HealthState::Down),
+            ]),
+            ..AlertState::default()
+        };
+
+        let first = update_incident(definition, &mut record, both_down, now).expect("down alert");
+        assert!(first.contains("XHTTP tunnel") && first.contains("HY2 tunnel"));
+
+        let one_down = tunnel_alert("HY2", HealthState::Down);
+        assert!(update_incident(
+            definition,
+            &mut record,
+            one_down,
+            now + Duration::from_secs(60)
+        )
+        .is_none());
+        assert_eq!(
+            record.announced.len(),
+            2,
+            "recovered checks must stay announced until the throttled update is emitted"
+        );
+
+        let recovery = update_incident(
+            definition,
+            &mut record,
+            AlertState::default(),
+            now + Duration::from_secs(301),
+        )
+        .expect("recovery alert");
+        assert!(recovery.contains("XHTTP tunnel") && recovery.contains("HY2 tunnel"));
         assert!(record.announced.is_empty());
     }
 

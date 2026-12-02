@@ -519,6 +519,18 @@ fn stage_binary(target: &Path, bytes: &[u8]) -> Result<PathBuf> {
     file.write_all(bytes).context("write staged binary")?;
     file.sync_all().context("sync staged binary")?;
     drop(file);
+    // The updater runs with UMask=0077, which also masks OpenOptions::mode.
+    // The service runs as an unprivileged user, so the installed binary must
+    // stay executable for it even when the updater's umask is restrictive.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("set permissions on {}", temp.display()))?;
+    }
+    // On non-Unix targets OpenOptions::mode is ignored; nothing to do.
+    #[cfg(not(unix))]
+    let _ = &temp;
     Ok(temp)
 }
 
@@ -710,6 +722,37 @@ mod tests {
         assert!(verify_asset_digest(&path, &digest).is_ok());
         assert!(verify_asset_digest(&path, &format!("sha256:{}", "00".repeat(32))).is_err());
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn staged_binary_is_executable_for_the_service_user() {
+        let target = std::env::temp_dir().join(format!(
+            "stopco-update-stage-test-{}-{}/stopco-worker",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(target.parent().expect("test directory"))
+            .expect("create test directory");
+        let staged = stage_binary(&target, b"candidate").expect("stage binary");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&staged)
+                .expect("stage metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, 0o755,
+                "service user must be able to execute the binary"
+            );
+        }
+        assert_eq!(fs::read(&staged).expect("read staged binary"), b"candidate");
+        let _ = fs::remove_file(&staged);
+        let _ = fs::remove_dir_all(target.parent().expect("test directory"));
     }
 
     #[test]

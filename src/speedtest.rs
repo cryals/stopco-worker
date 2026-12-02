@@ -52,13 +52,15 @@ fn failure_reason(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text
         .lines()
-        .map(str::trim)
+        .map(|line| {
+            line.trim()
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect::<String>()
+        })
         .find(|line| !line.is_empty())
-        .unwrap_or("no error output");
-    line.chars()
-        .filter(|character| !character.is_control())
-        .take(200)
-        .collect()
+        .unwrap_or_else(|| "no error output".to_string());
+    line.chars().take(200).collect()
 }
 
 fn parse(bytes: &[u8]) -> Result<SpeedtestResult> {

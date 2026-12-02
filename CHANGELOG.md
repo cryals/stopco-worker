@@ -2,6 +2,15 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.3] - 2026-12-03
+
+### Fixed
+
+- Signed updates install the worker binary with mode `0755` even under the updater's `UMask=0077`, so the unprivileged `stopco-worker` service can start after an update. The 0.7.2 updater left the binary at `0700` and broke the service on the first node that tried it.
+- Proxy API unavailability reminders are now spaced 30 minutes apart instead of repeating every five minutes.
+- A recovery suppressed by the five-minute throttle no longer removes its checks from the incident: the pending update is emitted when the throttle lifts instead of being lost.
+- Speedtest failure reasons ignore lines that become empty after control characters are stripped.
+
 ## [0.7.2] - 2026-12-03
 
 ### Fixed
