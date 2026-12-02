@@ -59,6 +59,11 @@ const COMMAND_LEADER_GRACE: Duration = Duration::from_secs(5);
 const COMMAND_GLOBAL_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_COMMAND_CHATS: usize = 4096;
 const MAX_HANDSHAKES_PER_IP: usize = 4;
+const DISK_ALERT_PERCENT: f64 = 90.0;
+const DISK_CLEAR_PERCENT: f64 = 87.0;
+const RAM_ALERT_PERCENT: f64 = 95.0;
+const RAM_CLEAR_PERCENT: f64 = 92.0;
+const RESOURCE_REMINDER: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ElectionRecord {
@@ -91,6 +96,13 @@ struct AlertState {
     remnanode_down: bool,
     front_proxy_down: bool,
     tunnels: HashMap<String, bool>,
+}
+
+#[derive(Default)]
+struct ResourceState {
+    disk_high: bool,
+    ram_high: bool,
+    last_notified: Option<Instant>,
 }
 
 impl AlertState {
@@ -184,6 +196,7 @@ struct Inner {
     commands: VecDeque<Command>,
     active_commands: HashMap<String, ActiveCommand>,
     incidents: HashMap<String, IncidentRecord>,
+    resources: HashMap<String, ResourceState>,
     chat_last_command: HashMap<i64, Instant>,
     last_command_global: Option<Instant>,
     chat_last_speedtest: HashMap<i64, Instant>,
@@ -259,6 +272,7 @@ impl Coordinator {
                 commands: VecDeque::new(),
                 active_commands: HashMap::new(),
                 incidents: HashMap::new(),
+                resources: HashMap::new(),
                 chat_last_command: HashMap::new(),
                 last_command_global: None,
                 chat_last_speedtest: HashMap::new(),
@@ -947,6 +961,24 @@ impl Coordinator {
                         if let Some(event) = update_incident(definition, record, current, now) {
                             events.push(event);
                         }
+                    }
+
+                    for definition in &self.config.nodes {
+                        let heartbeat = inner
+                            .nodes
+                            .get(&definition.key)
+                            .filter(|runtime| {
+                                runtime.last_seen.is_some_and(|seen| {
+                                    now.duration_since(seen)
+                                        <= Duration::from_secs(self.config.stale_after_secs)
+                                })
+                            })
+                            .and_then(|runtime| runtime.heartbeat.clone());
+                        let Some(heartbeat) = heartbeat else {
+                            continue;
+                        };
+                        let state = inner.resources.entry(definition.key.clone()).or_default();
+                        events.extend(resource_events(definition, &heartbeat, state, now));
                     }
 
                     let proxy_down = inner.proxy_failures >= 2
@@ -1651,6 +1683,90 @@ fn update_incident(
     }
 }
 
+fn resource_percent(used: u64, total: u64) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        used as f64 * 100.0 / total as f64
+    }
+}
+
+fn resource_events(
+    definition: &NodeDefinition,
+    heartbeat: &Heartbeat,
+    state: &mut ResourceState,
+    now: Instant,
+) -> Vec<String> {
+    if !heartbeat.metrics_available {
+        return Vec::new();
+    }
+    let disk = resource_percent(heartbeat.disk_used_bytes, heartbeat.disk_total_bytes);
+    let ram = resource_percent(heartbeat.ram_used_bytes, heartbeat.ram_total_bytes);
+    let mut events = Vec::new();
+
+    if !state.disk_high && disk >= DISK_ALERT_PERCENT {
+        state.disk_high = true;
+        events.push(disk_warning(definition, heartbeat, disk));
+    } else if state.disk_high && disk <= DISK_CLEAR_PERCENT {
+        state.disk_high = false;
+        events.push(format!(
+            "✅ {} ({}): disk back to normal ({disk:.0}%).",
+            definition.name, definition.ip
+        ));
+    }
+
+    if !state.ram_high && ram >= RAM_ALERT_PERCENT {
+        state.ram_high = true;
+        events.push(ram_warning(definition, heartbeat, ram));
+    } else if state.ram_high && ram <= RAM_CLEAR_PERCENT {
+        state.ram_high = false;
+        events.push(format!(
+            "✅ {} ({}): memory back to normal ({ram:.0}%).",
+            definition.name, definition.ip
+        ));
+    }
+
+    let sustained = state.disk_high || state.ram_high;
+    let reminder_due = state
+        .last_notified
+        .map(|last| now.duration_since(last) >= RESOURCE_REMINDER)
+        .unwrap_or(true);
+    if sustained && events.is_empty() && reminder_due {
+        if state.disk_high {
+            events.push(disk_warning(definition, heartbeat, disk));
+        }
+        if state.ram_high {
+            events.push(ram_warning(definition, heartbeat, ram));
+        }
+    }
+    if !events.is_empty() {
+        state.last_notified = Some(now);
+    }
+    events
+}
+
+fn disk_warning(definition: &NodeDefinition, heartbeat: &Heartbeat, percent: f64) -> String {
+    format!(
+        "⚠️ {} ({}): disk {:.0}% used ({}/{}) — free space low.",
+        definition.name,
+        definition.ip,
+        percent,
+        format::format_gb(heartbeat.disk_used_bytes),
+        format::format_gb(heartbeat.disk_total_bytes)
+    )
+}
+
+fn ram_warning(definition: &NodeDefinition, heartbeat: &Heartbeat, percent: f64) -> String {
+    format!(
+        "⚠️ {} ({}): memory {:.0}% used ({}/{}) — memory pressure high.",
+        definition.name,
+        definition.ip,
+        percent,
+        format::format_gb(heartbeat.ram_used_bytes),
+        format::format_gb(heartbeat.ram_total_bytes)
+    )
+}
+
 async fn accept_gossip(
     State(shared): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -2316,6 +2432,97 @@ mod tests {
         )
         .expect("persistent incident reminder");
         assert!(reminder.contains("still down"));
+    }
+
+    #[test]
+    fn disk_pressure_alerts_once_with_hysteresis() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut state = ResourceState::default();
+
+        let healthy = sample(850, 1000, 100, 1000);
+        assert!(resource_events(definition, &healthy, &mut state, now).is_empty());
+
+        let high = sample(930, 1000, 100, 1000);
+        let first = resource_events(definition, &high, &mut state, now);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].contains("disk 93%"));
+
+        assert!(
+            resource_events(definition, &high, &mut state, now + Duration::from_secs(60))
+                .is_empty()
+        );
+
+        let reminder = resource_events(
+            definition,
+            &high,
+            &mut state,
+            now + RESOURCE_REMINDER + Duration::from_secs(1),
+        );
+        assert_eq!(reminder.len(), 1);
+
+        let settling = sample(880, 1000, 100, 1000);
+        assert!(
+            resource_events(definition, &settling, &mut state, now + RESOURCE_REMINDER).is_empty()
+        );
+
+        let normal = sample(800, 1000, 100, 1000);
+        let recovered =
+            resource_events(definition, &normal, &mut state, now + RESOURCE_REMINDER * 2);
+        assert_eq!(recovered.len(), 1);
+        assert!(recovered[0].contains("back to normal"));
+    }
+
+    #[test]
+    fn memory_pressure_is_reported_separately_from_disk() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut state = ResourceState::default();
+
+        let events = resource_events(definition, &sample(100, 1000, 980, 1000), &mut state, now);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("memory 98%"));
+
+        let events = resource_events(
+            definition,
+            &sample(100, 1000, 900, 1000),
+            &mut state,
+            now + Duration::from_secs(30),
+        );
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("memory back to normal"));
+    }
+
+    #[test]
+    fn missing_metrics_do_not_alert() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let mut state = ResourceState::default();
+        let mut heartbeat = sample(0, 0, 0, 0);
+        heartbeat.metrics_available = false;
+        assert!(resource_events(definition, &heartbeat, &mut state, Instant::now()).is_empty());
+    }
+
+    fn sample(disk_used: u64, disk_total: u64, ram_used: u64, ram_total: u64) -> Heartbeat {
+        Heartbeat {
+            node: "DE-1".to_string(),
+            ip: "177.1.187.72".to_string(),
+            timestamp: now_timestamp(),
+            cpu_percent: 10.0,
+            ram_used_bytes: ram_used,
+            ram_total_bytes: ram_total,
+            disk_used_bytes: disk_used,
+            disk_total_bytes: disk_total,
+            metrics_available: true,
+            remnanode: true,
+            front_proxy: true,
+            speedtest: None,
+        }
     }
 
     #[test]
