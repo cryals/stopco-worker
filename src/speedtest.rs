@@ -41,12 +41,24 @@ pub async fn run(binary: &Path) -> Result<SpeedtestResult> {
     .context("speedtest timeout")?
     .context("start speedtest")?;
     if !output.status.success() {
-        anyhow::bail!(
-            "speedtest failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        anyhow::bail!("speedtest failed: {}", failure_reason(&output.stderr));
     }
     parse(&output.stdout)
+}
+
+/// librespeed prints multi-line configuration dumps on failure. Alerts only
+/// need the first non-empty line, without control characters and bounded.
+fn failure_reason(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no error output");
+    line.chars()
+        .filter(|character| !character.is_control())
+        .take(200)
+        .collect()
 }
 
 fn parse(bytes: &[u8]) -> Result<SpeedtestResult> {
@@ -121,5 +133,17 @@ mod tests {
         assert_eq!(result.upload_mbps, 720.1);
         assert_eq!(result.ping_ms, 18.2);
         assert!(result.url.ends_with("/abc"));
+    }
+
+    #[test]
+    fn failure_reason_is_one_short_line() {
+        let stderr = b"\n[error] Configuration - SSL connect error\nmore details\n";
+        assert_eq!(
+            failure_reason(stderr),
+            "[error] Configuration - SSL connect error"
+        );
+        let long = "x".repeat(400);
+        assert_eq!(failure_reason(long.as_bytes()).chars().count(), 200);
+        assert_eq!(failure_reason(b""), "no error output");
     }
 }

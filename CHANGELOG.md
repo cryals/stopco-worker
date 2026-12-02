@@ -2,6 +2,16 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.2] - 2026-12-03
+
+### Fixed
+
+- Recovery alerts are sent only for checks whose down alert was actually delivered, so a throttled or never-announced outage can no longer produce a stream of "recovered" messages.
+- `unknown` tunnel state no longer resolves an incident: an unavailable or stale Proxy API keeps the announced check open.
+- Tunnel alerting is symmetric: two consecutive `up` samples are now required to clear an incident, matching the two `down` samples required to open one.
+- Identical states no longer repeat "recovered" or "incident updated" messages, and the `still down` reminder fires once per 30 minutes instead of every five.
+- Nightly Speedtest failures are condensed to one line and about 200 characters per node, and the summary fits one Telegram message instead of pasting raw multi-line librespeed stderr.
+
 ## [0.6.2] - 2026-11-30
 
 ### Fixed
