@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.7] - 2026-12-03
+
+### Fixed
+
+- Telegram offset advances past stale commands. Filtering old messages without acknowledging them left the poll loop stuck on the oldest queued update, so fresh `/status` commands were never read.
+
 ## [0.7.6] - 2026-12-03
 
 ### Fixed

@@ -1194,9 +1194,16 @@ impl Coordinator {
                 Ok(updates) => {
                     let now_ts = OffsetDateTime::now_utc().unix_timestamp();
                     for update in updates {
+                        // Always acknowledge the update. An offset that restarts
+                        // at 0 replays the Telegram window; stale messages are
+                        // dropped below, but the offset must still move past
+                        // them or the poll loop gets stuck on the oldest one.
+                        let next_offset = {
+                            let inner = self.inner.read().await;
+                            telegram_next_offset(inner.telegram_offset, update.update_id)
+                        };
+                        self.inner.write().await.telegram_offset = next_offset;
                         if let Some(message) = update.message {
-                            // Offset restarts at 0 on leadership changes; ignore
-                            // commands queued while no leader was polling.
                             if now_ts - message.date > 300 {
                                 continue;
                             }
@@ -1205,13 +1212,6 @@ impl Coordinator {
                                 break;
                             }
                         }
-                        let next_offset = {
-                            let inner = self.inner.read().await;
-                            inner
-                                .telegram_offset
-                                .max(update.update_id.saturating_add(1))
-                        };
-                        self.inner.write().await.telegram_offset = next_offset;
                     }
                 }
                 Err(error) => {
@@ -1657,6 +1657,10 @@ fn confirmed_tunnel_state(state: HealthState, up_samples: u32, down_samples: u32
         HealthState::Down if down_samples >= TUNNEL_CONFIRMATIONS => HealthState::Down,
         _ => HealthState::Unknown,
     }
+}
+
+fn telegram_next_offset(current: i64, update_id: i64) -> i64 {
+    current.max(update_id.saturating_add(1))
 }
 
 fn gossip_claims_local_leadership(config: &Config, gossip: &Gossip) -> bool {
@@ -2461,6 +2465,13 @@ mod tests {
         assert!(!authorized_command(&config, Some(43), -100123));
         assert!(!authorized_command(&config, None, -100123));
         assert!(!authorized_command(&config, Some(42), -100124));
+    }
+
+    #[test]
+    fn telegram_offset_advances_past_stale_updates() {
+        assert_eq!(telegram_next_offset(0, 30978001), 30978002);
+        assert_eq!(telegram_next_offset(30978002, 30978001), 30978002);
+        assert_eq!(telegram_next_offset(0, i64::MAX), i64::MAX);
     }
 
     #[test]
