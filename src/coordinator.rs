@@ -1678,92 +1678,68 @@ fn update_incident(
     current: AlertState,
     now: Instant,
 ) -> Option<String> {
+    let previous = record.announced.iter().cloned().collect::<Vec<_>>();
     let current_down = current.down_checks();
     let current_unknown = current.unknown_checks();
+    let mut open = current_down.iter().cloned().collect::<BTreeSet<_>>();
+    open.extend(current_unknown.iter().cloned());
 
-    // Only checks whose down alert actually reached Telegram may recover.
-    // An unknown sample proves nothing, so it keeps the announced check open.
-    let recovered = record
-        .announced
-        .iter()
-        .filter(|check| !current_down.contains(*check) && !current_unknown.contains(*check))
-        .cloned()
-        .collect::<Vec<_>>();
-    let fully_recovered = !record.announced.is_empty()
-        && recovered.len() == record.announced.len()
-        && current_down.is_empty();
+    // Reconcile silently. A check that recovered is dropped, a freshly failed
+    // check is added, and neither produces a message on its own: tunnel checks
+    // flap on every proxy poll, and announcing each change was the spam source.
+    record.announced.retain(|check| open.contains(check));
+    record.announced.extend(current_down.iter().cloned());
 
-    if fully_recovered {
-        record.announced.clear();
+    if record.announced.is_empty() {
+        if previous.is_empty() {
+            return None;
+        }
         record.started_at = None;
         record.last_notified = Some(now);
         return Some(format!(
             "✅ {} ({}) recovered: {}.",
             definition.name,
             definition.ip,
-            recovered.join(", ")
+            previous.join(", ")
         ));
     }
 
-    let pending = !recovered.is_empty()
-        || current_down
-            .iter()
-            .any(|check| !record.announced.contains(check));
-    let was_announcing = !record.announced.is_empty();
-    if record.started_at.is_none() && !current_down.is_empty() {
+    let first_announcement = previous.is_empty();
+    if record.started_at.is_none() {
         record.started_at = Some(now);
     }
-
-    let first_announcement = !was_announcing && !current_down.is_empty();
-    let throttle_ready = record
-        .last_notified
-        .map(|last| now.duration_since(last) >= ALERT_THROTTLE)
-        .unwrap_or(true);
-    let reminder_due = record
-        .started_at
-        .is_some_and(|since| now.duration_since(since) >= INCIDENT_REMINDER)
-        && record
-            .last_notified
-            .map(|last| now.duration_since(last) >= INCIDENT_REMINDER)
-            .unwrap_or(true);
-    if !(pending || reminder_due) || !throttle_ready {
-        return None;
-    }
-
-    // A throttled update must not forget which checks recovered: keeping them
-    // announced lets the deferred recovery be emitted once the throttle lifts.
-    record.announced.retain(|check| !recovered.contains(check));
-    let checks = if current_down.is_empty() {
-        record.announced.iter().cloned().collect::<Vec<_>>()
-    } else {
-        current_down
-    };
-    if checks.is_empty() {
-        return None;
-    }
-    record.announced.extend(checks.iter().cloned());
-    record.last_notified = Some(now);
-    let checks = checks.join(", ");
-    if reminder_due {
-        let minutes = record
-            .started_at
-            .map(|since| now.duration_since(since).as_secs() / 60)
-            .unwrap_or(0);
-        Some(format!(
-            "⚠️ {} ({}): still down for {minutes}m — {}.",
-            definition.name, definition.ip, checks
-        ))
-    } else if first_announcement {
-        Some(format!(
+    if first_announcement {
+        record.last_notified = Some(now);
+        return Some(format!(
             "⚠️ {} ({}): down — {}.",
-            definition.name, definition.ip, checks
-        ))
-    } else {
-        Some(format!(
-            "⚠️ {} ({}): incident updated — {}.",
-            definition.name, definition.ip, checks
-        ))
+            definition.name,
+            definition.ip,
+            current_down.join(", ")
+        ));
     }
+
+    let reminder_due = record
+        .last_notified
+        .map(|last| now.duration_since(last) >= INCIDENT_REMINDER)
+        .unwrap_or(true);
+    if !reminder_due {
+        return None;
+    }
+    record.last_notified = Some(now);
+    let minutes = record
+        .started_at
+        .map(|since| now.duration_since(since).as_secs() / 60)
+        .unwrap_or(0);
+    let checks = record
+        .announced
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "⚠️ {} ({}): still down for {minutes}m — {}.",
+        definition.name, definition.ip, checks
+    ))
 }
 
 fn one_line_reason(text: &str, limit: usize) -> String {
@@ -2556,6 +2532,14 @@ mod tests {
             down.clone(),
             now + Duration::from_secs(2)
         )
+        .expect("new incident")
+        .contains("down — worker"));
+        assert!(update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(1800)
+        )
         .is_none());
         let reminder = update_incident(
             definition,
@@ -2694,7 +2678,7 @@ mod tests {
     }
 
     #[test]
-    fn throttled_down_never_produces_a_recovery() {
+    fn recovered_check_can_announce_a_new_down() {
         let config = test_config();
         let definition = config.local_node();
         let now = Instant::now();
@@ -2702,25 +2686,27 @@ mod tests {
         let down = tunnel_alert("XHTTP", HealthState::Down);
         let up = tunnel_alert("XHTTP", HealthState::Up);
 
-        assert!(update_incident(definition, &mut record, down.clone(), now).is_some());
-        assert!(update_incident(
+        let first =
+            update_incident(definition, &mut record, down.clone(), now).expect("down alert");
+        assert!(first.contains("down — XHTTP tunnel"));
+        let recovery = update_incident(
             definition,
             &mut record,
             up.clone(),
-            now + Duration::from_secs(5)
+            now + Duration::from_secs(5),
         )
-        .is_some());
+        .expect("recovery alert");
+        assert!(recovery.contains("recovered: XHTTP tunnel"));
         assert!(
-            update_incident(definition, &mut record, down, now + Duration::from_secs(10)).is_none()
+            update_incident(definition, &mut record, up, now + Duration::from_secs(10)).is_none()
         );
-        assert!(
-            update_incident(definition, &mut record, up, now + Duration::from_secs(15)).is_none()
-        );
-        assert!(record.announced.is_empty());
+        let second = update_incident(definition, &mut record, down, now + Duration::from_secs(15))
+            .expect("second down alert");
+        assert!(second.contains("down — XHTTP tunnel"));
     }
 
     #[test]
-    fn throttled_partial_recovery_is_not_lost() {
+    fn flapping_checks_do_not_repeat_incident_updates() {
         let config = test_config();
         let definition = config.local_node();
         let now = Instant::now();
@@ -2733,7 +2719,8 @@ mod tests {
             ..AlertState::default()
         };
 
-        let first = update_incident(definition, &mut record, both_down, now).expect("down alert");
+        let first =
+            update_incident(definition, &mut record, both_down.clone(), now).expect("down alert");
         assert!(first.contains("XHTTP tunnel") && first.contains("HY2 tunnel"));
 
         let one_down = tunnel_alert("HY2", HealthState::Down);
@@ -2744,20 +2731,23 @@ mod tests {
             now + Duration::from_secs(60)
         )
         .is_none());
-        assert_eq!(
-            record.announced.len(),
-            2,
-            "recovered checks must stay announced until the throttled update is emitted"
-        );
+        assert_eq!(record.announced.len(), 1);
+        assert!(update_incident(
+            definition,
+            &mut record,
+            both_down,
+            now + Duration::from_secs(120)
+        )
+        .is_none());
 
         let recovery = update_incident(
             definition,
             &mut record,
             AlertState::default(),
-            now + Duration::from_secs(301),
+            now + Duration::from_secs(180),
         )
         .expect("recovery alert");
-        assert!(recovery.contains("XHTTP tunnel") && recovery.contains("HY2 tunnel"));
+        assert!(recovery.contains("recovered: HY2 tunnel, XHTTP tunnel"));
         assert!(record.announced.is_empty());
     }
 
@@ -2831,21 +2821,23 @@ mod tests {
             remnanode_down: true,
             ..down
         };
-        let update = update_incident(
+        assert!(update_incident(
             definition,
             &mut record,
             second.clone(),
             now + Duration::from_secs(360),
         )
-        .expect("incident update");
-        assert!(update.contains("incident updated — XHTTP tunnel, remnanode, worker"));
-        assert!(update_incident(
+        .is_none());
+
+        let reminder = update_incident(
             definition,
             &mut record,
             second,
-            now + Duration::from_secs(420)
+            now + Duration::from_secs(1801),
         )
-        .is_none());
+        .expect("reminder");
+        assert!(reminder.contains("still down for 30m"));
+        assert!(reminder.contains("XHTTP tunnel") && reminder.contains("remnanode"));
     }
 
     #[test]

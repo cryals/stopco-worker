@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.4] - 2026-12-03
+
+### Fixed
+
+- Removed the per-change "incident updated" alert. Flapping tunnel checks now reconcile silently; the leader sends one down alert per incident, one reminder every 30 minutes, and one recovery when the incident closes.
+
 ## [0.7.3] - 2026-12-03
 
 ### Fixed
