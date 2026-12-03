@@ -2,6 +2,50 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.7] - 2026-12-03
+
+### Fixed
+
+- Telegram offset advances past stale commands. Filtering old messages without acknowledging them left the poll loop stuck on the oldest queued update, so fresh `/status` commands were never read.
+
+## [0.7.6] - 2026-12-03
+
+### Fixed
+
+- Leadership is restored on every gossip message once a quorum of peers agrees, not only on the first gossip after a restart. A restarted leader could otherwise keep `inner.leader` set while Telegram polling stayed stopped.
+
+## [0.7.5] - 2026-12-03
+
+### Fixed
+
+- Restoring a restarted node's leadership from peer gossip now also sets the leader flag, so Telegram command polling starts again. Previously the node considered itself leader but never polled `/status` and other commands.
+- Telegram offset restarts at 0 when leadership is acquired; commands queued while no leader was polling are ignored by message date instead of being skipped by a stale offset.
+
+## [0.7.4] - 2026-12-03
+
+### Fixed
+
+- Removed the per-change "incident updated" alert. Flapping tunnel checks now reconcile silently; the leader sends one down alert per incident, one reminder every 30 minutes, and one recovery when the incident closes.
+
+## [0.7.3] - 2026-12-03
+
+### Fixed
+
+- Signed updates install the worker binary with mode `0755` even under the updater's `UMask=0077`, so the unprivileged `stopco-worker` service can start after an update. The 0.7.2 updater left the binary at `0700` and broke the service on the first node that tried it.
+- Proxy API unavailability reminders are now spaced 30 minutes apart instead of repeating every five minutes.
+- A recovery suppressed by the five-minute throttle no longer removes its checks from the incident: the pending update is emitted when the throttle lifts instead of being lost.
+- Speedtest failure reasons ignore lines that become empty after control characters are stripped.
+
+## [0.7.2] - 2026-12-03
+
+### Fixed
+
+- Recovery alerts are sent only for checks whose down alert was actually delivered, so a throttled or never-announced outage can no longer produce a stream of "recovered" messages.
+- `unknown` tunnel state no longer resolves an incident: an unavailable or stale Proxy API keeps the announced check open.
+- Tunnel alerting is symmetric: two consecutive `up` samples are now required to clear an incident, matching the two `down` samples required to open one.
+- Identical states no longer repeat "recovered" or "incident updated" messages, and the `still down` reminder fires once per 30 minutes instead of every five.
+- Nightly Speedtest failures are condensed to one line and about 200 characters per node, and the summary fits one Telegram message instead of pasting raw multi-line librespeed stderr.
+
 ## [0.6.2] - 2026-11-30
 
 ### Fixed

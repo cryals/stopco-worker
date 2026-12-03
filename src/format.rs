@@ -134,7 +134,7 @@ fn render_speedtest(result: &SpeedtestResult) -> String {
     )
 }
 
-fn format_gb(bytes: u64) -> String {
+pub fn format_gb(bytes: u64) -> String {
     format!("{:.2}GB", bytes as f64 / 1_000_000_000.0)
 }
 

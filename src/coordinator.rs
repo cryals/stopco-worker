@@ -27,7 +27,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     fs,
     io::Write,
     net::{IpAddr, SocketAddr},
@@ -59,6 +59,16 @@ const COMMAND_LEADER_GRACE: Duration = Duration::from_secs(5);
 const COMMAND_GLOBAL_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_COMMAND_CHATS: usize = 4096;
 const MAX_HANDSHAKES_PER_IP: usize = 4;
+const DISK_ALERT_PERCENT: f64 = 90.0;
+const DISK_CLEAR_PERCENT: f64 = 87.0;
+const RAM_ALERT_PERCENT: f64 = 95.0;
+const RAM_CLEAR_PERCENT: f64 = 92.0;
+const RESOURCE_REMINDER: Duration = Duration::from_secs(6 * 60 * 60);
+const ALERT_THROTTLE: Duration = Duration::from_secs(300);
+const INCIDENT_REMINDER: Duration = Duration::from_secs(30 * 60);
+const TUNNEL_CONFIRMATIONS: u32 = 2;
+const NIGHTLY_REASON_LIMIT: usize = 200;
+const TELEGRAM_MESSAGE_LIMIT: usize = 4096;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ElectionRecord {
@@ -79,7 +89,9 @@ struct NodeRuntime {
 struct PeerRuntime {
     last_seen: Instant,
     leader: Option<String>,
+    #[allow(dead_code)]
     leader_term: Option<u64>,
+    #[allow(dead_code)]
     telegram_offset: i64,
     speedtest_day: i64,
     speedtest_daily_count: u32,
@@ -90,7 +102,14 @@ struct AlertState {
     worker_down: bool,
     remnanode_down: bool,
     front_proxy_down: bool,
-    tunnels: HashMap<String, bool>,
+    tunnels: HashMap<String, HealthState>,
+}
+
+#[derive(Default)]
+struct ResourceState {
+    disk_high: bool,
+    ram_high: bool,
+    last_notified: Option<Instant>,
 }
 
 impl AlertState {
@@ -108,24 +127,28 @@ impl AlertState {
         checks.extend(
             self.tunnels
                 .iter()
-                .filter(|(_, down)| **down)
+                .filter(|(_, state)| **state == HealthState::Down)
                 .map(|(label, _)| format!("{label} tunnel")),
         );
         checks.sort();
         checks
     }
 
-    fn any_down(&self) -> bool {
-        self.worker_down
-            || self.remnanode_down
-            || self.front_proxy_down
-            || self.tunnels.values().any(|down| *down)
+    fn unknown_checks(&self) -> Vec<String> {
+        let mut checks = self
+            .tunnels
+            .iter()
+            .filter(|(_, state)| **state == HealthState::Unknown)
+            .map(|(label, _)| format!("{label} tunnel"))
+            .collect::<Vec<_>>();
+        checks.sort();
+        checks
     }
 }
 
 #[derive(Clone, Default)]
 struct IncidentRecord {
-    state: AlertState,
+    announced: BTreeSet<String>,
     started_at: Option<Instant>,
     last_notified: Option<Instant>,
 }
@@ -177,13 +200,16 @@ struct Inner {
     proxy_api_ok: bool,
     proxy_updated_at: Option<Instant>,
     tunnel_down_counts: HashMap<String, u32>,
+    tunnel_up_counts: HashMap<String, u32>,
     proxy_failures: u32,
     proxy_was_down: bool,
     proxy_down_since: Option<Instant>,
     proxy_last_notified: Option<Instant>,
+    proxy_announced: bool,
     commands: VecDeque<Command>,
     active_commands: HashMap<String, ActiveCommand>,
     incidents: HashMap<String, IncidentRecord>,
+    resources: HashMap<String, ResourceState>,
     chat_last_command: HashMap<i64, Instant>,
     last_command_global: Option<Instant>,
     chat_last_speedtest: HashMap<i64, Instant>,
@@ -252,13 +278,16 @@ impl Coordinator {
                 proxy_api_ok: false,
                 proxy_updated_at: None,
                 tunnel_down_counts: HashMap::new(),
+                tunnel_up_counts: HashMap::new(),
                 proxy_failures: 0,
                 proxy_was_down: false,
                 proxy_down_since: None,
                 proxy_last_notified: None,
+                proxy_announced: false,
                 commands: VecDeque::new(),
                 active_commands: HashMap::new(),
                 incidents: HashMap::new(),
+                resources: HashMap::new(),
                 chat_last_command: HashMap::new(),
                 last_command_global: None,
                 chat_last_speedtest: HashMap::new(),
@@ -746,7 +775,10 @@ impl Coordinator {
         }
         inner.speedtest_daily_count =
             replicated_speedtest_count(inner).min(self.config.speedtest_daily_limit);
-        inner.telegram_offset = replicated_leader_offset(inner, self.config.nodes.len());
+        // Start polling from the beginning of Telegram's update window. A stale
+        // replicated offset can silently skip every pending command; old updates
+        // are filtered by message date in telegram_loop instead.
+        inner.telegram_offset = 0;
         inner.leader = Some(self.config.node_name.clone());
         inner.leader_term = Some(term);
         inner.leader_since = Some(now);
@@ -760,6 +792,7 @@ impl Coordinator {
         inner.proxy_was_down = false;
         inner.proxy_down_since = None;
         inner.proxy_last_notified = None;
+        inner.proxy_announced = false;
         self.persist_election(inner)?;
         self.is_leader.store(true, Ordering::Release);
         info!(node = %self.config.node_name, term, "became leader");
@@ -790,16 +823,22 @@ impl Coordinator {
                     inner.proxy_api_ok = true;
                     inner.proxy_updated_at = Some(Instant::now());
                     inner.proxy_failures = 0;
+                    let mut samples = Vec::new();
                     for definition in &self.config.nodes {
                         for tunnel in &definition.tunnels {
-                            let key = format!("{}:{}", definition.key, tunnel.label);
-                            if self.tunnel_state(definition, tunnel, &inner) == HealthState::Down {
-                                let count = inner.tunnel_down_counts.entry(key).or_insert(0);
-                                *count = count.saturating_add(1);
-                            } else {
-                                inner.tunnel_down_counts.remove(&key);
-                            }
+                            samples.push((
+                                format!("{}:{}", definition.key, tunnel.label),
+                                self.tunnel_state(definition, tunnel, &inner),
+                            ));
                         }
+                    }
+                    let Inner {
+                        tunnel_down_counts,
+                        tunnel_up_counts,
+                        ..
+                    } = &mut *inner;
+                    for (key, state) in samples {
+                        track_tunnel_sample(tunnel_down_counts, tunnel_up_counts, &key, state);
                     }
                     info!(count, "proxy API refreshed");
                 }
@@ -808,6 +847,10 @@ impl Coordinator {
                     let mut inner = self.inner.write().await;
                     inner.proxy_api_ok = false;
                     inner.proxy_failures = inner.proxy_failures.saturating_add(1);
+                    // Every tunnel sample is unknown while the API is down, so
+                    // confirmation streaks must start over.
+                    inner.tunnel_down_counts.clear();
+                    inner.tunnel_up_counts.clear();
                 }
             }
         }
@@ -916,25 +959,26 @@ impl Coordinator {
                             })
                             .unwrap_or(true);
                         let worker_down = heartbeat.is_none() || stale;
-                        let tunnels = if worker_down {
-                            HashMap::new()
-                        } else {
-                            definition
-                                .tunnels
-                                .iter()
-                                .map(|tunnel| {
-                                    let state = self.tunnel_state(definition, tunnel, &inner);
-                                    let confirmed_down = state == HealthState::Down
-                                        && inner
-                                            .tunnel_down_counts
-                                            .get(&format!("{}:{}", definition.key, tunnel.label))
-                                            .copied()
-                                            .unwrap_or(0)
-                                            >= 2;
-                                    (tunnel.label.clone(), confirmed_down)
-                                })
-                                .collect()
-                        };
+                        let tunnels = definition
+                            .tunnels
+                            .iter()
+                            .map(|tunnel| {
+                                let key = format!("{}:{}", definition.key, tunnel.label);
+                                let state = if worker_down {
+                                    HealthState::Unknown
+                                } else {
+                                    self.tunnel_state(definition, tunnel, &inner)
+                                };
+                                (
+                                    tunnel.label.clone(),
+                                    confirmed_tunnel_state(
+                                        state,
+                                        inner.tunnel_up_counts.get(&key).copied().unwrap_or(0),
+                                        inner.tunnel_down_counts.get(&key).copied().unwrap_or(0),
+                                    ),
+                                )
+                            })
+                            .collect();
                         let current = AlertState {
                             worker_down,
                             remnanode_down: !worker_down
@@ -949,6 +993,24 @@ impl Coordinator {
                         }
                     }
 
+                    for definition in &self.config.nodes {
+                        let heartbeat = inner
+                            .nodes
+                            .get(&definition.key)
+                            .filter(|runtime| {
+                                runtime.last_seen.is_some_and(|seen| {
+                                    now.duration_since(seen)
+                                        <= Duration::from_secs(self.config.stale_after_secs)
+                                })
+                            })
+                            .and_then(|runtime| runtime.heartbeat.clone());
+                        let Some(heartbeat) = heartbeat else {
+                            continue;
+                        };
+                        let state = inner.resources.entry(definition.key.clone()).or_default();
+                        events.extend(resource_events(definition, &heartbeat, state, now));
+                    }
+
                     let proxy_down = inner.proxy_failures >= 2
                         && inner
                             .proxy_updated_at
@@ -960,37 +1022,41 @@ impl Coordinator {
                         }
                         let throttle_ready = inner
                             .proxy_last_notified
-                            .map(|last| now.duration_since(last) >= Duration::from_secs(300))
+                            .map(|last| now.duration_since(last) >= ALERT_THROTTLE)
                             .unwrap_or(true);
-                        if throttle_ready || !proxy_down {
-                            if proxy_down {
+                        if proxy_down {
+                            if throttle_ready {
                                 events.push(
                                     "⚠️ Proxy API: health data unavailable; tunnel checks are unknown."
                                         .to_string(),
                                 );
-                            } else {
-                                events.push("✅ Proxy API recovered.".to_string());
+                                inner.proxy_last_notified = Some(now);
+                                inner.proxy_announced = true;
                             }
+                        } else if inner.proxy_announced {
+                            events.push("✅ Proxy API recovered.".to_string());
                             inner.proxy_last_notified = Some(now);
+                            inner.proxy_announced = false;
                         }
                         inner.proxy_was_down = proxy_down;
                         if !proxy_down {
                             inner.proxy_down_since = None;
                         }
                     } else if proxy_down {
-                        let reminder = inner.proxy_down_since.is_some_and(|since| {
-                            now.duration_since(since) >= Duration::from_secs(1800)
-                        });
-                        let throttle_ready = inner
+                        let reminder = inner
+                            .proxy_down_since
+                            .is_some_and(|since| now.duration_since(since) >= INCIDENT_REMINDER);
+                        let reminder_ready = inner
                             .proxy_last_notified
-                            .map(|last| now.duration_since(last) >= Duration::from_secs(300))
+                            .map(|last| now.duration_since(last) >= INCIDENT_REMINDER)
                             .unwrap_or(true);
-                        if reminder && throttle_ready {
+                        if reminder && reminder_ready {
                             events.push(
                                 "⚠️ Proxy API still unavailable; tunnel checks remain unknown."
                                     .to_string(),
                             );
                             inner.proxy_last_notified = Some(now);
+                            inner.proxy_announced = true;
                         }
                     }
                 }
@@ -1126,20 +1192,26 @@ impl Coordinator {
             let offset = self.inner.read().await.telegram_offset;
             match self.telegram.get_updates(offset).await {
                 Ok(updates) => {
+                    let now_ts = OffsetDateTime::now_utc().unix_timestamp();
                     for update in updates {
+                        // Always acknowledge the update. An offset that restarts
+                        // at 0 replays the Telegram window; stale messages are
+                        // dropped below, but the offset must still move past
+                        // them or the poll loop gets stuck on the oldest one.
+                        let next_offset = {
+                            let inner = self.inner.read().await;
+                            telegram_next_offset(inner.telegram_offset, update.update_id)
+                        };
+                        self.inner.write().await.telegram_offset = next_offset;
                         if let Some(message) = update.message {
+                            if now_ts - message.date > 300 {
+                                continue;
+                            }
                             if sender.try_send(message).is_err() {
                                 tokio::time::sleep(Duration::from_secs(5)).await;
                                 break;
                             }
                         }
-                        let next_offset = {
-                            let inner = self.inner.read().await;
-                            inner
-                                .telegram_offset
-                                .max(update.update_id.saturating_add(1))
-                        };
-                        self.inner.write().await.telegram_offset = next_offset;
                     }
                 }
                 Err(error) => {
@@ -1307,7 +1379,11 @@ impl Coordinator {
                 self.telegram
                     .send_message(
                         chat_id,
-                        &format!("❌ {} Speedtest failed: {error}", definition.name),
+                        &format!(
+                            "❌ {} Speedtest failed: {}",
+                            definition.name,
+                            one_line_reason(&error, NIGHTLY_REASON_LIMIT)
+                        ),
                     )
                     .await
             }
@@ -1414,11 +1490,7 @@ impl Coordinator {
                 }
             }
             if !failures.is_empty() && self.is_leader.load(Ordering::Acquire) {
-                let message = format!(
-                    "⚠️ Nightly Speedtest: {completed}/{} completed; failures — {}.",
-                    self.config.nodes.len(),
-                    failures.join("; ")
-                );
+                let message = nightly_summary(completed, self.config.nodes.len(), &failures);
                 if let Err(error) = self
                     .telegram
                     .send_message(self.config.alert_chat_id, &message)
@@ -1525,30 +1597,6 @@ fn replicated_speedtest_count(inner: &Inner) -> u32 {
         .fold(inner.speedtest_daily_count, u32::max)
 }
 
-fn replicated_leader_offset(inner: &Inner, total: usize) -> i64 {
-    let mut counts = HashMap::<(String, u64, i64), usize>::new();
-    if let Some((leader, term, offset)) = &inner.leader_offset_hint {
-        if *offset >= 0 && *offset <= i64::MAX / 2 {
-            *counts.entry((leader.clone(), *term, *offset)).or_default() += 1;
-        }
-    }
-    for peer in inner.peers.values() {
-        if let (Some(leader), Some(term)) = (&peer.leader, peer.leader_term) {
-            if peer.telegram_offset >= 0 && peer.telegram_offset <= i64::MAX / 2 {
-                *counts
-                    .entry((leader.clone(), term, peer.telegram_offset))
-                    .or_default() += 1;
-            }
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| has_quorum(*count, total))
-        .max_by_key(|((_, term, _), count)| (*term, *count))
-        .map(|((_, _, offset), _)| offset)
-        .unwrap_or(0)
-}
-
 fn parse_proxy_response(bytes: &[u8]) -> Result<Vec<ProxyInfo>> {
     let body: ProxyApiResponse = serde_json::from_slice(bytes).context("decode proxy API")?;
     if !body.success {
@@ -1576,79 +1624,259 @@ fn has_quorum(alive: usize, total: usize) -> bool {
     total > 0 && alive > total / 2
 }
 
+fn track_tunnel_sample(
+    down_counts: &mut HashMap<String, u32>,
+    up_counts: &mut HashMap<String, u32>,
+    key: &str,
+    state: HealthState,
+) {
+    match state {
+        HealthState::Down => {
+            up_counts.remove(key);
+            let count = down_counts.entry(key.to_string()).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+        HealthState::Up => {
+            down_counts.remove(key);
+            let count = up_counts.entry(key.to_string()).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+        HealthState::Unknown => {
+            down_counts.remove(key);
+            up_counts.remove(key);
+        }
+    }
+}
+
+/// A tunnel only changes its alert state after two consecutive samples agree.
+/// One healthy sample is not enough to clear an incident, and one failed sample
+/// is not enough to open one.
+fn confirmed_tunnel_state(state: HealthState, up_samples: u32, down_samples: u32) -> HealthState {
+    match state {
+        HealthState::Up if up_samples >= TUNNEL_CONFIRMATIONS => HealthState::Up,
+        HealthState::Down if down_samples >= TUNNEL_CONFIRMATIONS => HealthState::Down,
+        _ => HealthState::Unknown,
+    }
+}
+
+fn telegram_next_offset(current: i64, update_id: i64) -> i64 {
+    current.max(update_id.saturating_add(1))
+}
+
+fn gossip_claims_local_leadership(config: &Config, gossip: &Gossip) -> bool {
+    gossip.leader.as_deref() == Some(config.node_name.as_str())
+}
+
+fn peers_claiming_local_leadership(inner: &Inner, config: &Config) -> usize {
+    inner
+        .peers
+        .values()
+        .filter(|peer| peer.leader.as_deref() == Some(config.node_name.as_str()))
+        .count()
+}
+
 fn update_incident(
     definition: &NodeDefinition,
     record: &mut IncidentRecord,
     current: AlertState,
     now: Instant,
 ) -> Option<String> {
-    let previous_down = record.state.down_checks();
+    let previous = record.announced.iter().cloned().collect::<Vec<_>>();
     let current_down = current.down_checks();
-    let recovered = previous_down
-        .iter()
-        .filter(|check| !current_down.contains(check))
-        .cloned()
-        .collect::<Vec<_>>();
-    let newly_down = current_down
-        .iter()
-        .filter(|check| !previous_down.contains(check))
-        .count();
-    let was_down = record.state.any_down();
-    let is_down = current.any_down();
-    let new_incident = is_down && !was_down;
-    let recovered_all = was_down && !is_down;
+    let current_unknown = current.unknown_checks();
+    let mut open = current_down.iter().cloned().collect::<BTreeSet<_>>();
+    open.extend(current_unknown.iter().cloned());
 
-    if is_down && new_incident {
-        record.started_at = Some(now);
-    } else if !is_down {
+    // Reconcile silently. A check that recovered is dropped, a freshly failed
+    // check is added, and neither produces a message on its own: tunnel checks
+    // flap on every proxy poll, and announcing each change was the spam source.
+    record.announced.retain(|check| open.contains(check));
+    record.announced.extend(current_down.iter().cloned());
+
+    if record.announced.is_empty() {
+        if previous.is_empty() {
+            return None;
+        }
         record.started_at = None;
-    }
-
-    let reminder = is_down
-        && record
-            .started_at
-            .is_some_and(|since| now.duration_since(since) >= Duration::from_secs(1800));
-    let throttle_ready = record
-        .last_notified
-        .map(|last| now.duration_since(last) >= Duration::from_secs(300))
-        .unwrap_or(true);
-    let transitioned = new_incident || newly_down > 0 || !recovered.is_empty();
-    let notify = recovered_all || (transitioned && throttle_ready) || (reminder && throttle_ready);
-
-    record.state = current;
-    if !notify {
-        return None;
-    }
-    record.last_notified = Some(now);
-    if !is_down {
+        record.last_notified = Some(now);
         return Some(format!(
             "✅ {} ({}) recovered: {}.",
             definition.name,
             definition.ip,
-            recovered.join(", ")
+            previous.join(", ")
         ));
     }
-    let checks = current_down.join(", ");
-    if new_incident {
-        Some(format!(
-            "⚠️ {} ({}): down — {}.",
-            definition.name, definition.ip, checks
-        ))
-    } else if reminder {
-        let minutes = record
-            .started_at
-            .map(|since| now.duration_since(since).as_secs() / 60)
-            .unwrap_or(0);
-        Some(format!(
-            "⚠️ {} ({}): still down for {minutes}m — {}.",
-            definition.name, definition.ip, checks
-        ))
-    } else {
-        Some(format!(
-            "⚠️ {} ({}): incident updated — {}.",
-            definition.name, definition.ip, checks
-        ))
+
+    let first_announcement = previous.is_empty();
+    if record.started_at.is_none() {
+        record.started_at = Some(now);
     }
+    if first_announcement {
+        record.last_notified = Some(now);
+        return Some(format!(
+            "⚠️ {} ({}): down — {}.",
+            definition.name,
+            definition.ip,
+            current_down.join(", ")
+        ));
+    }
+
+    let reminder_due = record
+        .last_notified
+        .map(|last| now.duration_since(last) >= INCIDENT_REMINDER)
+        .unwrap_or(true);
+    if !reminder_due {
+        return None;
+    }
+    record.last_notified = Some(now);
+    let minutes = record
+        .started_at
+        .map(|since| now.duration_since(since).as_secs() / 60)
+        .unwrap_or(0);
+    let checks = record
+        .announced
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "⚠️ {} ({}): still down for {minutes}m — {}.",
+        definition.name, definition.ip, checks
+    ))
+}
+
+fn one_line_reason(text: &str, limit: usize) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("unknown error");
+    let cleaned = line
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect::<String>();
+    truncate_chars(&cleaned, limit)
+}
+
+fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut truncated = text
+        .chars()
+        .take(limit.saturating_sub(1))
+        .collect::<String>();
+    truncated.push('…');
+    truncated
+}
+
+fn nightly_summary(completed: usize, total: usize, failures: &[String]) -> String {
+    let header = format!("⚠️ Nightly Speedtest: {completed}/{total} completed; failures — ");
+    let mut body = String::new();
+    for (index, failure) in failures.iter().enumerate() {
+        let reason = one_line_reason(failure, NIGHTLY_REASON_LIMIT);
+        let separator = if index == 0 { "" } else { "; " };
+        let projected = header.chars().count()
+            + body.chars().count()
+            + separator.chars().count()
+            + reason.chars().count()
+            + 1;
+        if projected > TELEGRAM_MESSAGE_LIMIT {
+            let suffix = format!("{separator}… +{} more", failures.len() - index);
+            let budget = TELEGRAM_MESSAGE_LIMIT
+                .saturating_sub(header.chars().count() + suffix.chars().count() + 1);
+            body = truncate_chars(&body, budget);
+            body.push_str(&suffix);
+            break;
+        }
+        body.push_str(separator);
+        body.push_str(&reason);
+    }
+    format!("{header}{body}.")
+}
+
+fn resource_percent(used: u64, total: u64) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        used as f64 * 100.0 / total as f64
+    }
+}
+
+fn resource_events(
+    definition: &NodeDefinition,
+    heartbeat: &Heartbeat,
+    state: &mut ResourceState,
+    now: Instant,
+) -> Vec<String> {
+    if !heartbeat.metrics_available {
+        return Vec::new();
+    }
+    let disk = resource_percent(heartbeat.disk_used_bytes, heartbeat.disk_total_bytes);
+    let ram = resource_percent(heartbeat.ram_used_bytes, heartbeat.ram_total_bytes);
+    let mut events = Vec::new();
+
+    if !state.disk_high && disk >= DISK_ALERT_PERCENT {
+        state.disk_high = true;
+        events.push(disk_warning(definition, heartbeat, disk));
+    } else if state.disk_high && disk <= DISK_CLEAR_PERCENT {
+        state.disk_high = false;
+        events.push(format!(
+            "✅ {} ({}): disk back to normal ({disk:.0}%).",
+            definition.name, definition.ip
+        ));
+    }
+
+    if !state.ram_high && ram >= RAM_ALERT_PERCENT {
+        state.ram_high = true;
+        events.push(ram_warning(definition, heartbeat, ram));
+    } else if state.ram_high && ram <= RAM_CLEAR_PERCENT {
+        state.ram_high = false;
+        events.push(format!(
+            "✅ {} ({}): memory back to normal ({ram:.0}%).",
+            definition.name, definition.ip
+        ));
+    }
+
+    let sustained = state.disk_high || state.ram_high;
+    let reminder_due = state
+        .last_notified
+        .map(|last| now.duration_since(last) >= RESOURCE_REMINDER)
+        .unwrap_or(true);
+    if sustained && events.is_empty() && reminder_due {
+        if state.disk_high {
+            events.push(disk_warning(definition, heartbeat, disk));
+        }
+        if state.ram_high {
+            events.push(ram_warning(definition, heartbeat, ram));
+        }
+    }
+    if !events.is_empty() {
+        state.last_notified = Some(now);
+    }
+    events
+}
+
+fn disk_warning(definition: &NodeDefinition, heartbeat: &Heartbeat, percent: f64) -> String {
+    format!(
+        "⚠️ {} ({}): disk {:.0}% used ({}/{}) — free space low.",
+        definition.name,
+        definition.ip,
+        percent,
+        format::format_gb(heartbeat.disk_used_bytes),
+        format::format_gb(heartbeat.disk_total_bytes)
+    )
+}
+
+fn ram_warning(definition: &NodeDefinition, heartbeat: &Heartbeat, percent: f64) -> String {
+    format!(
+        "⚠️ {} ({}): memory {:.0}% used ({}/{}) — memory pressure high.",
+        definition.name,
+        definition.ip,
+        percent,
+        format::format_gb(heartbeat.ram_used_bytes),
+        format::format_gb(heartbeat.ram_total_bytes)
+    )
 }
 
 async fn accept_gossip(
@@ -1774,6 +2002,25 @@ async fn accept_gossip(
             gossip.telegram_offset,
         ));
         inner.telegram_offset = gossip.telegram_offset;
+    }
+    // After a restart the persisted term still says this node leads, but
+    // is_leader starts false. Peers report us as leader in gossip; once a
+    // quorum agrees, restore the flag so Telegram command polling starts.
+    if gossip_claims_local_leadership(&shared.config, &gossip)
+        && has_quorum(
+            peers_claiming_local_leadership(&inner, &shared.config),
+            shared.config.nodes.len(),
+        )
+        && !shared.is_leader.load(Ordering::Acquire)
+        && inner.term == gossip.term
+    {
+        if let Err(error) = shared.become_leader(&mut inner, Instant::now()) {
+            warn!(error = %error, "restore local leadership failed");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "election state unavailable",
+            );
+        }
     }
     StatusCode::OK.into_response()
 }
@@ -2158,42 +2405,6 @@ mod tests {
     }
 
     #[test]
-    fn telegram_offset_requires_replicated_majority() {
-        let mut inner = Inner {
-            leader_offset_hint: Some(("DE-1".to_string(), 7, 100)),
-            ..Inner::default()
-        };
-        for node in ["RU-1", "RU-2"] {
-            inner.peers.insert(
-                node.to_string(),
-                PeerRuntime {
-                    last_seen: Instant::now(),
-                    leader: Some("DE-1".to_string()),
-                    leader_term: Some(7),
-                    telegram_offset: 100,
-                    speedtest_day: current_msk_day(),
-                    speedtest_daily_count: 0,
-                },
-            );
-        }
-        inner.peers.insert(
-            "PL-1".to_string(),
-            PeerRuntime {
-                last_seen: Instant::now(),
-                leader: Some("DE-1".to_string()),
-                leader_term: Some(7),
-                telegram_offset: i64::MAX / 2,
-                speedtest_day: current_msk_day(),
-                speedtest_daily_count: 0,
-            },
-        );
-        assert_eq!(replicated_leader_offset(&inner, 5), 100);
-
-        inner.peers.remove("RU-2");
-        assert_eq!(replicated_leader_offset(&inner, 5), 0);
-    }
-
-    #[test]
     fn leader_lease_uses_last_leader_heartbeat_timestamp() {
         let now = now_timestamp();
         assert!(leader_lease_valid(Some(now - 2), now));
@@ -2257,6 +2468,50 @@ mod tests {
     }
 
     #[test]
+    fn telegram_offset_advances_past_stale_updates() {
+        assert_eq!(telegram_next_offset(0, 30978001), 30978002);
+        assert_eq!(telegram_next_offset(30978002, 30978001), 30978002);
+        assert_eq!(telegram_next_offset(0, i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn gossip_about_local_leader_restores_telegram_polling() {
+        let config = test_config();
+        let mut gossip = Gossip {
+            node: "PL-1".to_string(),
+            priority: 10,
+            term: 7,
+            leader: Some(config.local_node().key.clone()),
+            leader_term: Some(7),
+            leader_seen_at: Some(now_timestamp()),
+            telegram_offset: 0,
+            speedtest_day: current_msk_day(),
+            speedtest_daily_count: 0,
+            timestamp: now_timestamp(),
+        };
+        assert!(gossip_claims_local_leadership(&config, &gossip));
+        gossip.leader = Some("PL-1".to_string());
+        assert!(!gossip_claims_local_leadership(&config, &gossip));
+
+        let mut inner = Inner::default();
+        for node in ["RU-1", "RU-2", "PL-1"] {
+            inner.peers.insert(
+                node.to_string(),
+                PeerRuntime {
+                    last_seen: Instant::now(),
+                    leader: Some(config.local_node().key.clone()),
+                    leader_term: Some(7),
+                    telegram_offset: 0,
+                    speedtest_day: current_msk_day(),
+                    speedtest_daily_count: 0,
+                },
+            );
+        }
+        assert_eq!(peers_claiming_local_leadership(&inner, &config), 3);
+        assert!(has_quorum(3, config.nodes.len()));
+    }
+
+    #[test]
     fn command_admission_is_globally_and_per_chat_bounded() {
         let now = Instant::now();
         let mut inner = Inner::default();
@@ -2307,6 +2562,14 @@ mod tests {
             down.clone(),
             now + Duration::from_secs(2)
         )
+        .expect("new incident")
+        .contains("down — worker"));
+        assert!(update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(1800)
+        )
         .is_none());
         let reminder = update_incident(
             definition,
@@ -2316,6 +2579,97 @@ mod tests {
         )
         .expect("persistent incident reminder");
         assert!(reminder.contains("still down"));
+    }
+
+    #[test]
+    fn disk_pressure_alerts_once_with_hysteresis() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut state = ResourceState::default();
+
+        let healthy = sample(850, 1000, 100, 1000);
+        assert!(resource_events(definition, &healthy, &mut state, now).is_empty());
+
+        let high = sample(930, 1000, 100, 1000);
+        let first = resource_events(definition, &high, &mut state, now);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].contains("disk 93%"));
+
+        assert!(
+            resource_events(definition, &high, &mut state, now + Duration::from_secs(60))
+                .is_empty()
+        );
+
+        let reminder = resource_events(
+            definition,
+            &high,
+            &mut state,
+            now + RESOURCE_REMINDER + Duration::from_secs(1),
+        );
+        assert_eq!(reminder.len(), 1);
+
+        let settling = sample(880, 1000, 100, 1000);
+        assert!(
+            resource_events(definition, &settling, &mut state, now + RESOURCE_REMINDER).is_empty()
+        );
+
+        let normal = sample(800, 1000, 100, 1000);
+        let recovered =
+            resource_events(definition, &normal, &mut state, now + RESOURCE_REMINDER * 2);
+        assert_eq!(recovered.len(), 1);
+        assert!(recovered[0].contains("back to normal"));
+    }
+
+    #[test]
+    fn memory_pressure_is_reported_separately_from_disk() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut state = ResourceState::default();
+
+        let events = resource_events(definition, &sample(100, 1000, 980, 1000), &mut state, now);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("memory 98%"));
+
+        let events = resource_events(
+            definition,
+            &sample(100, 1000, 900, 1000),
+            &mut state,
+            now + Duration::from_secs(30),
+        );
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("memory back to normal"));
+    }
+
+    #[test]
+    fn missing_metrics_do_not_alert() {
+        let config: Config =
+            toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config");
+        let definition = config.local_node();
+        let mut state = ResourceState::default();
+        let mut heartbeat = sample(0, 0, 0, 0);
+        heartbeat.metrics_available = false;
+        assert!(resource_events(definition, &heartbeat, &mut state, Instant::now()).is_empty());
+    }
+
+    fn sample(disk_used: u64, disk_total: u64, ram_used: u64, ram_total: u64) -> Heartbeat {
+        Heartbeat {
+            node: "DE-1".to_string(),
+            ip: "177.1.187.72".to_string(),
+            timestamp: now_timestamp(),
+            cpu_percent: 10.0,
+            ram_used_bytes: ram_used,
+            ram_total_bytes: ram_total,
+            disk_used_bytes: disk_used,
+            disk_total_bytes: disk_total,
+            metrics_available: true,
+            remnanode: true,
+            front_proxy: true,
+            speedtest: None,
+        }
     }
 
     #[test]
@@ -2340,5 +2694,272 @@ mod tests {
         );
         drop(permits);
         assert!(Coordinator::try_acquire_handshake(&counts, ip).is_some());
+    }
+
+    fn tunnel_alert(label: &str, state: HealthState) -> AlertState {
+        AlertState {
+            tunnels: HashMap::from([(label.to_string(), state)]),
+            ..AlertState::default()
+        }
+    }
+
+    fn test_config() -> Config {
+        toml::from_str(include_str!("../deploy/config.example.toml")).expect("parse config")
+    }
+
+    #[test]
+    fn recovered_check_can_announce_a_new_down() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let down = tunnel_alert("XHTTP", HealthState::Down);
+        let up = tunnel_alert("XHTTP", HealthState::Up);
+
+        let first =
+            update_incident(definition, &mut record, down.clone(), now).expect("down alert");
+        assert!(first.contains("down — XHTTP tunnel"));
+        let recovery = update_incident(
+            definition,
+            &mut record,
+            up.clone(),
+            now + Duration::from_secs(5),
+        )
+        .expect("recovery alert");
+        assert!(recovery.contains("recovered: XHTTP tunnel"));
+        assert!(
+            update_incident(definition, &mut record, up, now + Duration::from_secs(10)).is_none()
+        );
+        let second = update_incident(definition, &mut record, down, now + Duration::from_secs(15))
+            .expect("second down alert");
+        assert!(second.contains("down — XHTTP tunnel"));
+    }
+
+    #[test]
+    fn flapping_checks_do_not_repeat_incident_updates() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let both_down = AlertState {
+            tunnels: HashMap::from([
+                ("XHTTP".to_string(), HealthState::Down),
+                ("HY2".to_string(), HealthState::Down),
+            ]),
+            ..AlertState::default()
+        };
+
+        let first =
+            update_incident(definition, &mut record, both_down.clone(), now).expect("down alert");
+        assert!(first.contains("XHTTP tunnel") && first.contains("HY2 tunnel"));
+
+        let one_down = tunnel_alert("HY2", HealthState::Down);
+        assert!(update_incident(
+            definition,
+            &mut record,
+            one_down,
+            now + Duration::from_secs(60)
+        )
+        .is_none());
+        assert_eq!(record.announced.len(), 1);
+        assert!(update_incident(
+            definition,
+            &mut record,
+            both_down,
+            now + Duration::from_secs(120)
+        )
+        .is_none());
+
+        let recovery = update_incident(
+            definition,
+            &mut record,
+            AlertState::default(),
+            now + Duration::from_secs(180),
+        )
+        .expect("recovery alert");
+        assert!(recovery.contains("recovered: HY2 tunnel, XHTTP tunnel"));
+        assert!(record.announced.is_empty());
+    }
+
+    #[test]
+    fn unknown_does_not_recover_and_recovery_is_sent_once() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let down = tunnel_alert("XHTTP", HealthState::Down);
+        let unknown = tunnel_alert("XHTTP", HealthState::Unknown);
+        let up = tunnel_alert("XHTTP", HealthState::Up);
+
+        let first = update_incident(definition, &mut record, down, now).expect("down alert");
+        assert!(first.contains("down — XHTTP tunnel"));
+        assert!(update_incident(
+            definition,
+            &mut record,
+            unknown.clone(),
+            now + Duration::from_secs(5)
+        )
+        .is_none());
+        assert_eq!(record.announced.len(), 1);
+        assert!(update_incident(
+            definition,
+            &mut record,
+            unknown,
+            now + Duration::from_secs(10)
+        )
+        .is_none());
+        assert_eq!(record.announced.len(), 1);
+
+        let recovery = update_incident(
+            definition,
+            &mut record,
+            up.clone(),
+            now + Duration::from_secs(15),
+        )
+        .expect("recovery alert");
+        assert!(recovery.contains("recovered: XHTTP tunnel"));
+        assert!(record.announced.is_empty());
+        assert!(
+            update_incident(definition, &mut record, up, now + Duration::from_secs(20)).is_none()
+        );
+    }
+
+    #[test]
+    fn identical_state_does_not_repeat_alerts() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let down = AlertState {
+            worker_down: true,
+            tunnels: HashMap::from([("XHTTP".to_string(), HealthState::Down)]),
+            ..AlertState::default()
+        };
+
+        assert!(update_incident(definition, &mut record, down.clone(), now).is_some());
+        for step in 1..6 {
+            assert!(update_incident(
+                definition,
+                &mut record,
+                down.clone(),
+                now + Duration::from_secs(step * 60)
+            )
+            .is_none());
+        }
+
+        let second = AlertState {
+            remnanode_down: true,
+            ..down
+        };
+        assert!(update_incident(
+            definition,
+            &mut record,
+            second.clone(),
+            now + Duration::from_secs(360),
+        )
+        .is_none());
+
+        let reminder = update_incident(
+            definition,
+            &mut record,
+            second,
+            now + Duration::from_secs(1801),
+        )
+        .expect("reminder");
+        assert!(reminder.contains("still down for 30m"));
+        assert!(reminder.contains("XHTTP tunnel") && reminder.contains("remnanode"));
+    }
+
+    #[test]
+    fn recovery_requires_two_consecutive_up_samples() {
+        let mut down_counts = HashMap::new();
+        let mut up_counts = HashMap::new();
+        let key = "DE-1:XHTTP";
+
+        track_tunnel_sample(&mut down_counts, &mut up_counts, key, HealthState::Up);
+        assert_eq!(
+            confirmed_tunnel_state(HealthState::Up, up_counts[key], 0),
+            HealthState::Unknown
+        );
+        track_tunnel_sample(&mut down_counts, &mut up_counts, key, HealthState::Up);
+        assert_eq!(
+            confirmed_tunnel_state(HealthState::Up, up_counts[key], 0),
+            HealthState::Up
+        );
+
+        track_tunnel_sample(&mut down_counts, &mut up_counts, key, HealthState::Down);
+        assert_eq!(up_counts.get(key).copied().unwrap_or(0), 0);
+        assert_eq!(
+            confirmed_tunnel_state(HealthState::Down, 0, down_counts[key]),
+            HealthState::Unknown
+        );
+        track_tunnel_sample(&mut down_counts, &mut up_counts, key, HealthState::Down);
+        assert_eq!(
+            confirmed_tunnel_state(HealthState::Down, 0, down_counts[key]),
+            HealthState::Down
+        );
+
+        track_tunnel_sample(&mut down_counts, &mut up_counts, key, HealthState::Unknown);
+        assert!(down_counts.is_empty() && up_counts.is_empty());
+    }
+
+    #[test]
+    fn reminder_repeats_every_thirty_minutes() {
+        let config = test_config();
+        let definition = config.local_node();
+        let now = Instant::now();
+        let mut record = IncidentRecord::default();
+        let down = tunnel_alert("HY2", HealthState::Down);
+
+        assert!(update_incident(definition, &mut record, down.clone(), now).is_some());
+        assert!(update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(600)
+        )
+        .is_none());
+        let reminder = update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(1801),
+        )
+        .expect("first reminder");
+        assert!(reminder.contains("still down for 30m — HY2 tunnel"));
+        assert!(update_incident(
+            definition,
+            &mut record,
+            down.clone(),
+            now + Duration::from_secs(1802)
+        )
+        .is_none());
+        let second = update_incident(
+            definition,
+            &mut record,
+            down,
+            now + Duration::from_secs(3602),
+        )
+        .expect("second reminder");
+        assert!(second.contains("still down for 60m — HY2 tunnel"));
+    }
+
+    #[test]
+    fn nightly_summary_is_one_bounded_message() {
+        let failure = format!(
+            "DE-1: speedtest failed: [error] {}\nsecond line",
+            "x".repeat(500)
+        );
+        let failures = (0..40).map(|_| failure.clone()).collect::<Vec<_>>();
+        let message = nightly_summary(0, 40, &failures);
+        assert!(message.chars().count() <= TELEGRAM_MESSAGE_LIMIT);
+        assert!(message.contains("… +"));
+        assert!(!message.contains('\n'));
+
+        let single = nightly_summary(4, 5, &["DE-1: timed out".to_string()]);
+        assert_eq!(
+            single,
+            "⚠️ Nightly Speedtest: 4/5 completed; failures — DE-1: timed out."
+        );
     }
 }
