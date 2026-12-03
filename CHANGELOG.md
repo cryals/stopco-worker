@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.8] - 2026-12-03
+
+### Changed
+
+- `/status` now shows `WG-TUNNELS` with peer reachability from the node's own WG mesh, plus a separate `XRAY-CHECKER` line with proxy check results. Unknown checker states are omitted instead of printing `❓`.
+
 ## [0.7.7] - 2026-12-03
 
 ### Fixed

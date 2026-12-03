@@ -14,7 +14,8 @@ pub struct NodeView<'a> {
     pub definition: &'a NodeDefinition,
     pub heartbeat: Option<&'a Heartbeat>,
     pub stale: bool,
-    pub tunnels: Vec<TunnelView>,
+    pub wg_tunnels: Vec<TunnelView>,
+    pub checker_tunnels: Vec<TunnelView>,
 }
 
 pub fn status(nodes: &[NodeView<'_>]) -> String {
@@ -53,8 +54,8 @@ fn render_node(node: &NodeView<'_>) -> String {
     if node.stale {
         warnings.push("worker stale".to_string());
     }
-    let tunnels = node
-        .tunnels
+    let wg_tunnels = node
+        .wg_tunnels
         .iter()
         .map(|tunnel| {
             format!(
@@ -63,12 +64,34 @@ fn render_node(node: &NodeView<'_>) -> String {
                 mark(
                     tunnel.state,
                     &mut warnings,
-                    &format!("{} tunnel", tunnel.label)
+                    &format!("WG tunnel {}", tunnel.label)
                 )
             )
         })
         .collect::<Vec<_>>()
         .join("﹒");
+    let checker_tunnels = node
+        .checker_tunnels
+        .iter()
+        .filter(|tunnel| tunnel.state != HealthState::Unknown)
+        .map(|tunnel| {
+            format!(
+                "{} {}",
+                tunnel.label,
+                mark(
+                    tunnel.state,
+                    &mut warnings,
+                    &format!("{} (xray-checker)", tunnel.label)
+                )
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("﹒");
+    let checker_tunnels = if checker_tunnels.is_empty() {
+        "n/a".to_string()
+    } else {
+        checker_tunnels
+    };
     let (remnanode, front_proxy) = if let Some(heartbeat) = node.heartbeat {
         (
             service_mark(heartbeat.remnanode, "REMNANODE", &mut warnings),
@@ -79,7 +102,7 @@ fn render_node(node: &NodeView<'_>) -> String {
             ),
         )
     } else {
-        ("alive ❓".to_string(), "alive ❓".to_string())
+        ("n/a".to_string(), "n/a".to_string())
     };
     let speedtest = node
         .heartbeat
@@ -92,8 +115,8 @@ fn render_node(node: &NodeView<'_>) -> String {
         format!("⚠️ {}.", warnings.join(", "))
     };
     format!(
-        "╭ {}﹒{}﹒{}\n | CPU: {}﹒RAM: {}﹒DISK: {}\n | TUNNELS: {}\n | REMNANODE: {}\n | {}: {}\n | SPEEDTEST {}\n╰ {}",
-        definition.flag, definition.name, definition.ip, cpu, ram, disk, tunnels, remnanode, definition.front_proxy_label, front_proxy, speedtest, warning
+        "╭ {}﹒{}﹒{}\n | CPU: {}﹒RAM: {}﹒DISK: {}\n | WG-TUNNELS: {}\n | XRAY-CHECKER: {}\n | REMNANODE: {}\n | {}: {}\n | SPEEDTEST {}\n╰ {}",
+        definition.flag, definition.name, definition.ip, cpu, ram, disk, wg_tunnels, checker_tunnels, remnanode, definition.front_proxy_label, front_proxy, speedtest, warning
     )
 }
 
@@ -174,15 +197,27 @@ mod tests {
             definition: &definition,
             heartbeat: None,
             stale: true,
-            tunnels: vec![TunnelView {
-                label: "PL-1".to_string(),
+            wg_tunnels: vec![TunnelView {
+                label: "PL1".to_string(),
                 state: HealthState::Up,
             }],
+            checker_tunnels: vec![
+                TunnelView {
+                    label: "XHTTP".to_string(),
+                    state: HealthState::Unknown,
+                },
+                TunnelView {
+                    label: "HY2".to_string(),
+                    state: HealthState::Up,
+                },
+            ],
         };
         let text = status(&[view]);
         assert!(text.contains("SPB-1"));
         assert!(text.contains("CPU: n/a"));
-        assert!(text.contains("PL-1 ✅"));
+        assert!(text.contains("WG-TUNNELS: PL1 ✅"));
+        assert!(text.contains("XRAY-CHECKER: HY2 ✅"));
+        assert!(!text.contains("❓"));
         assert!(text.contains("worker down"));
     }
 }
