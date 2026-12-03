@@ -2,6 +2,12 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.6] - 2026-12-03
+
+### Fixed
+
+- Leadership is restored on every gossip message once a quorum of peers agrees, not only on the first gossip after a restart. A restarted leader could otherwise keep `inner.leader` set while Telegram polling stayed stopped.
+
 ## [0.7.5] - 2026-12-03
 
 ### Fixed

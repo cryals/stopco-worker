@@ -1988,34 +1988,34 @@ async fn accept_gossip(
         }
         shared.is_leader.store(false, Ordering::Release);
     } else if inner.leader.is_none() && valid_leader {
+        inner.leader = gossip.leader.clone();
+        inner.leader_term = gossip.leader_term;
+        inner.leader_since = None;
+        inner.leader_seen_at = gossip.leader_seen_at;
         inner.leader_offset_hint = Some((
             gossip.leader.clone().expect("valid leader"),
             gossip.term,
             gossip.telegram_offset,
         ));
-        if gossip_claims_local_leadership(&shared.config, &gossip)
-            && has_quorum(
-                peers_claiming_local_leadership(&inner, &shared.config),
-                shared.config.nodes.len(),
-            )
-        {
-            // After a restart the persisted term still says this node leads,
-            // but is_leader starts false. Peers report us as leader in gossip;
-            // without this the Telegram poll loop never starts and commands
-            // pile up in Telegram forever.
-            if let Err(error) = shared.become_leader(&mut inner, Instant::now()) {
-                warn!(error = %error, "restore local leadership failed");
-                return error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "election state unavailable",
-                );
-            }
-        } else {
-            inner.leader = gossip.leader.clone();
-            inner.leader_term = gossip.leader_term;
-            inner.leader_since = None;
-            inner.leader_seen_at = gossip.leader_seen_at;
-            inner.telegram_offset = gossip.telegram_offset;
+        inner.telegram_offset = gossip.telegram_offset;
+    }
+    // After a restart the persisted term still says this node leads, but
+    // is_leader starts false. Peers report us as leader in gossip; once a
+    // quorum agrees, restore the flag so Telegram command polling starts.
+    if gossip_claims_local_leadership(&shared.config, &gossip)
+        && has_quorum(
+            peers_claiming_local_leadership(&inner, &shared.config),
+            shared.config.nodes.len(),
+        )
+        && !shared.is_leader.load(Ordering::Acquire)
+        && inner.term == gossip.term
+    {
+        if let Err(error) = shared.become_leader(&mut inner, Instant::now()) {
+            warn!(error = %error, "restore local leadership failed");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "election state unavailable",
+            );
         }
     }
     StatusCode::OK.into_response()
