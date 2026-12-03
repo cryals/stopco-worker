@@ -89,7 +89,9 @@ struct NodeRuntime {
 struct PeerRuntime {
     last_seen: Instant,
     leader: Option<String>,
+    #[allow(dead_code)]
     leader_term: Option<u64>,
+    #[allow(dead_code)]
     telegram_offset: i64,
     speedtest_day: i64,
     speedtest_daily_count: u32,
@@ -773,7 +775,10 @@ impl Coordinator {
         }
         inner.speedtest_daily_count =
             replicated_speedtest_count(inner).min(self.config.speedtest_daily_limit);
-        inner.telegram_offset = replicated_leader_offset(inner, self.config.nodes.len());
+        // Start polling from the beginning of Telegram's update window. A stale
+        // replicated offset can silently skip every pending command; old updates
+        // are filtered by message date in telegram_loop instead.
+        inner.telegram_offset = 0;
         inner.leader = Some(self.config.node_name.clone());
         inner.leader_term = Some(term);
         inner.leader_since = Some(now);
@@ -1187,8 +1192,14 @@ impl Coordinator {
             let offset = self.inner.read().await.telegram_offset;
             match self.telegram.get_updates(offset).await {
                 Ok(updates) => {
+                    let now_ts = OffsetDateTime::now_utc().unix_timestamp();
                     for update in updates {
                         if let Some(message) = update.message {
+                            // Offset restarts at 0 on leadership changes; ignore
+                            // commands queued while no leader was polling.
+                            if now_ts - message.date > 300 {
+                                continue;
+                            }
                             if sender.try_send(message).is_err() {
                                 tokio::time::sleep(Duration::from_secs(5)).await;
                                 break;
@@ -1586,30 +1597,6 @@ fn replicated_speedtest_count(inner: &Inner) -> u32 {
         .fold(inner.speedtest_daily_count, u32::max)
 }
 
-fn replicated_leader_offset(inner: &Inner, total: usize) -> i64 {
-    let mut counts = HashMap::<(String, u64, i64), usize>::new();
-    if let Some((leader, term, offset)) = &inner.leader_offset_hint {
-        if *offset >= 0 && *offset <= i64::MAX / 2 {
-            *counts.entry((leader.clone(), *term, *offset)).or_default() += 1;
-        }
-    }
-    for peer in inner.peers.values() {
-        if let (Some(leader), Some(term)) = (&peer.leader, peer.leader_term) {
-            if peer.telegram_offset >= 0 && peer.telegram_offset <= i64::MAX / 2 {
-                *counts
-                    .entry((leader.clone(), term, peer.telegram_offset))
-                    .or_default() += 1;
-            }
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| has_quorum(*count, total))
-        .max_by_key(|((_, term, _), count)| (*term, *count))
-        .map(|((_, _, offset), _)| offset)
-        .unwrap_or(0)
-}
-
 fn parse_proxy_response(bytes: &[u8]) -> Result<Vec<ProxyInfo>> {
     let body: ProxyApiResponse = serde_json::from_slice(bytes).context("decode proxy API")?;
     if !body.success {
@@ -1670,6 +1657,18 @@ fn confirmed_tunnel_state(state: HealthState, up_samples: u32, down_samples: u32
         HealthState::Down if down_samples >= TUNNEL_CONFIRMATIONS => HealthState::Down,
         _ => HealthState::Unknown,
     }
+}
+
+fn gossip_claims_local_leadership(config: &Config, gossip: &Gossip) -> bool {
+    gossip.leader.as_deref() == Some(config.node_name.as_str())
+}
+
+fn peers_claiming_local_leadership(inner: &Inner, config: &Config) -> usize {
+    inner
+        .peers
+        .values()
+        .filter(|peer| peer.leader.as_deref() == Some(config.node_name.as_str()))
+        .count()
 }
 
 fn update_incident(
@@ -1989,16 +1988,35 @@ async fn accept_gossip(
         }
         shared.is_leader.store(false, Ordering::Release);
     } else if inner.leader.is_none() && valid_leader {
-        inner.leader = gossip.leader.clone();
-        inner.leader_term = gossip.leader_term;
-        inner.leader_since = None;
-        inner.leader_seen_at = gossip.leader_seen_at;
         inner.leader_offset_hint = Some((
             gossip.leader.clone().expect("valid leader"),
             gossip.term,
             gossip.telegram_offset,
         ));
-        inner.telegram_offset = gossip.telegram_offset;
+        if gossip_claims_local_leadership(&shared.config, &gossip)
+            && has_quorum(
+                peers_claiming_local_leadership(&inner, &shared.config),
+                shared.config.nodes.len(),
+            )
+        {
+            // After a restart the persisted term still says this node leads,
+            // but is_leader starts false. Peers report us as leader in gossip;
+            // without this the Telegram poll loop never starts and commands
+            // pile up in Telegram forever.
+            if let Err(error) = shared.become_leader(&mut inner, Instant::now()) {
+                warn!(error = %error, "restore local leadership failed");
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "election state unavailable",
+                );
+            }
+        } else {
+            inner.leader = gossip.leader.clone();
+            inner.leader_term = gossip.leader_term;
+            inner.leader_since = None;
+            inner.leader_seen_at = gossip.leader_seen_at;
+            inner.telegram_offset = gossip.telegram_offset;
+        }
     }
     StatusCode::OK.into_response()
 }
@@ -2383,42 +2401,6 @@ mod tests {
     }
 
     #[test]
-    fn telegram_offset_requires_replicated_majority() {
-        let mut inner = Inner {
-            leader_offset_hint: Some(("DE-1".to_string(), 7, 100)),
-            ..Inner::default()
-        };
-        for node in ["RU-1", "RU-2"] {
-            inner.peers.insert(
-                node.to_string(),
-                PeerRuntime {
-                    last_seen: Instant::now(),
-                    leader: Some("DE-1".to_string()),
-                    leader_term: Some(7),
-                    telegram_offset: 100,
-                    speedtest_day: current_msk_day(),
-                    speedtest_daily_count: 0,
-                },
-            );
-        }
-        inner.peers.insert(
-            "PL-1".to_string(),
-            PeerRuntime {
-                last_seen: Instant::now(),
-                leader: Some("DE-1".to_string()),
-                leader_term: Some(7),
-                telegram_offset: i64::MAX / 2,
-                speedtest_day: current_msk_day(),
-                speedtest_daily_count: 0,
-            },
-        );
-        assert_eq!(replicated_leader_offset(&inner, 5), 100);
-
-        inner.peers.remove("RU-2");
-        assert_eq!(replicated_leader_offset(&inner, 5), 0);
-    }
-
-    #[test]
     fn leader_lease_uses_last_leader_heartbeat_timestamp() {
         let now = now_timestamp();
         assert!(leader_lease_valid(Some(now - 2), now));
@@ -2479,6 +2461,43 @@ mod tests {
         assert!(!authorized_command(&config, Some(43), -100123));
         assert!(!authorized_command(&config, None, -100123));
         assert!(!authorized_command(&config, Some(42), -100124));
+    }
+
+    #[test]
+    fn gossip_about_local_leader_restores_telegram_polling() {
+        let config = test_config();
+        let mut gossip = Gossip {
+            node: "PL-1".to_string(),
+            priority: 10,
+            term: 7,
+            leader: Some(config.local_node().key.clone()),
+            leader_term: Some(7),
+            leader_seen_at: Some(now_timestamp()),
+            telegram_offset: 0,
+            speedtest_day: current_msk_day(),
+            speedtest_daily_count: 0,
+            timestamp: now_timestamp(),
+        };
+        assert!(gossip_claims_local_leadership(&config, &gossip));
+        gossip.leader = Some("PL-1".to_string());
+        assert!(!gossip_claims_local_leadership(&config, &gossip));
+
+        let mut inner = Inner::default();
+        for node in ["RU-1", "RU-2", "PL-1"] {
+            inner.peers.insert(
+                node.to_string(),
+                PeerRuntime {
+                    last_seen: Instant::now(),
+                    leader: Some(config.local_node().key.clone()),
+                    leader_term: Some(7),
+                    telegram_offset: 0,
+                    speedtest_day: current_msk_day(),
+                    speedtest_daily_count: 0,
+                },
+            );
+        }
+        assert_eq!(peers_claiming_local_leadership(&inner, &config), 3);
+        assert!(has_quorum(3, config.nodes.len()));
     }
 
     #[test]

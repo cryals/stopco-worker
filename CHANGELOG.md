@@ -2,6 +2,13 @@
 
 Все заметные изменения проекта. Формат основан на Keep a Changelog и Semantic Versioning.
 
+## [0.7.5] - 2026-12-03
+
+### Fixed
+
+- Restoring a restarted node's leadership from peer gossip now also sets the leader flag, so Telegram command polling starts again. Previously the node considered itself leader but never polled `/status` and other commands.
+- Telegram offset restarts at 0 when leadership is acquired; commands queued while no leader was polling are ignored by message date instead of being skipped by a stale offset.
+
 ## [0.7.4] - 2026-12-03
 
 ### Fixed

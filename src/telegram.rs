@@ -43,6 +43,7 @@ pub struct Update {
 
 #[derive(Debug, Deserialize)]
 pub struct Message {
+    pub date: i64,
     pub chat: Chat,
     pub from: Option<TelegramUser>,
     pub text: Option<String>,
