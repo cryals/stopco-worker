@@ -1136,7 +1136,31 @@ impl Coordinator {
                     now.duration_since(seen) > Duration::from_secs(self.config.stale_after_secs)
                 })
                 .unwrap_or(true);
-            let tunnels = definition
+            let tunnels = self
+                .config
+                .nodes
+                .iter()
+                .filter(|peer| peer.key != definition.key)
+                .map(|peer| {
+                    let reachable = inner
+                        .peers
+                        .get(&peer.key)
+                        .map(|runtime| {
+                            now.duration_since(runtime.last_seen)
+                                <= Duration::from_secs(self.config.stale_after_secs)
+                        })
+                        .unwrap_or(false);
+                    TunnelView {
+                        label: peer.name.replace('-', ""),
+                        state: if reachable {
+                            HealthState::Up
+                        } else {
+                            HealthState::Down
+                        },
+                    }
+                })
+                .collect();
+            let checker_tunnels = definition
                 .tunnels
                 .iter()
                 .map(|tunnel| TunnelView {
@@ -1148,7 +1172,8 @@ impl Coordinator {
                 definition,
                 heartbeat: runtime.and_then(|runtime| runtime.heartbeat.as_ref()),
                 stale,
-                tunnels,
+                wg_tunnels: tunnels,
+                checker_tunnels,
             });
         }
         format::status(&views)
